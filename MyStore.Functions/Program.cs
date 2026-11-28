@@ -99,6 +99,7 @@ var host = new HostBuilder()
         services.AddScoped<LogoStorageService>();
         services.AddScoped<Stripe.InvoiceService>();
         services.AddScoped<Stripe.SubscriptionService>();
+        services.AddScoped<Stripe.SubscriptionItemService>();
         services.AddScoped<Stripe.ProductService>();
         services.AddScoped<Stripe.CustomerService>();
     })

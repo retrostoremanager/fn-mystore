@@ -84,6 +84,19 @@ public class EmailService : IEmailService
     }
 
     /// <summary>
+    /// Test-only seam: builds the service from configuration exactly like the public constructor,
+    /// then swaps in the given <see cref="EmailClient"/> so <see cref="SendWithRetryAsync"/> can be
+    /// exercised against a mock instead of a real Azure Communication Services connection.
+    /// EmailClient's send methods are virtual with a protected parameterless constructor
+    /// specifically so Azure SDK clients can be mocked (e.g. with Moq) -- no custom wrapper needed.
+    /// </summary>
+    internal EmailService(IConfiguration configuration, ILogger<EmailService> logger, EmailClient emailClientOverride)
+        : this(configuration, logger)
+    {
+        _emailClient = emailClientOverride;
+    }
+
+    /// <summary>
     /// Sends a password reset email to the specified recipient with a reset token.
     /// Reset links expire after 1 hour and are single-use.
     /// </summary>

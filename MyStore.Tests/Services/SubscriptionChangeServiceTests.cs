@@ -5,26 +5,34 @@ using Moq;
 using MyStore.Models;
 using MyStore.Repositories;
 using MyStore.Services;
+using Stripe;
 using Xunit;
+using Subscription = MyStore.Models.Subscription;
 
 namespace MyStore.Tests.Services;
 
 /// <summary>
-/// ChangeTierAsync's actual Stripe-call branches (upgrade/downgrade for a paid subscription)
-/// instantiate Stripe.SubscriptionService directly and are not unit-testable; the in-trial
-/// path never reaches Stripe at all and is fully covered here, along with every validation
-/// branch that precedes any Stripe call.
+/// Stripe.SubscriptionService is now constructor-injected (Stripe.net marks every service method
+/// virtual specifically so Moq can mock them -- see Program.cs's DI registration), so the upgrade
+/// and downgrade Stripe-call branches are covered directly here, along with the in-trial path
+/// (which never reaches Stripe) and every validation branch that precedes a Stripe call.
 /// </summary>
 public class SubscriptionChangeServiceTests
 {
     private readonly Mock<ICompanyRepository> _companyRepositoryMock = new();
     private readonly Mock<ISubscriptionRepository> _subscriptionRepositoryMock = new();
+    private readonly Mock<Stripe.SubscriptionService> _stripeSubscriptionServiceMock = new();
 
     private SubscriptionChangeService NewService(StripeOptions? options = null) => new(
         _companyRepositoryMock.Object,
         _subscriptionRepositoryMock.Object,
+        _stripeSubscriptionServiceMock.Object,
         Options.Create(options ?? new StripeOptions { SecretKey = "sk_test_x", PriceIdBasic = "price_basic", PriceIdPro = "price_pro", PriceIdEnterprise = "price_ent" }),
         NullLogger<SubscriptionChangeService>.Instance);
+
+    private void SetUpPostTrialSubscription(string currentTier) =>
+        _companyRepositoryMock.Setup(r => r.GetByIdAsync(1))
+            .ReturnsAsync(new Company { SubscriptionTier = currentTier, TrialEndDate = DateTime.UtcNow.AddDays(-5) });
 
     [Theory]
     [InlineData("")]
@@ -111,6 +119,77 @@ public class SubscriptionChangeServiceTests
 
         result.Success.Should().BeFalse();
         result.Message.Should().Contain("not configured");
+    }
+
+    private static Stripe.Subscription StripeSubWithItem(string itemId = "si_abc") =>
+        new() { Id = "sub_123", Items = new StripeList<SubscriptionItem> { Data = new List<SubscriptionItem> { new() { Id = itemId } } } };
+
+    [Fact]
+    public async Task ChangeTierAsync_Upgrade_UpdatesStripeAndTierAndReturnsSuccess()
+    {
+        SetUpPostTrialSubscription("Basic");
+        _subscriptionRepositoryMock.Setup(r => r.GetByCompanyIdAsync(1)).ReturnsAsync(new Subscription { Id = 1, StripeSubscriptionId = "sub_123" });
+        _stripeSubscriptionServiceMock.Setup(s => s.GetAsync("sub_123", null, null, default)).ReturnsAsync(StripeSubWithItem());
+
+        var result = await NewService().ChangeTierAsync(1, "Premium", 1);
+
+        result.Success.Should().BeTrue();
+        result.Message.Should().Contain("Upgraded to Premium");
+        _stripeSubscriptionServiceMock.Verify(s => s.UpdateAsync(
+            "sub_123",
+            It.Is<SubscriptionUpdateOptions>(o => o.ProrationBehavior == "create_prorations" && o.Items!.Single().Id == "si_abc" && o.Items!.Single().Price == "price_pro"),
+            null, default), Times.Once);
+        _companyRepositoryMock.Verify(r => r.UpdateSubscriptionTierAsync(1, "Premium"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ChangeTierAsync_Downgrade_UpdatesStripeWithoutProrationAndSchedulesEffectiveDate()
+    {
+        SetUpPostTrialSubscription("Enterprise");
+        var periodEnd = DateTime.UtcNow.AddDays(10);
+        _subscriptionRepositoryMock.Setup(r => r.GetByCompanyIdAsync(1))
+            .ReturnsAsync(new Subscription { Id = 1, StripeSubscriptionId = "sub_123", CurrentPeriodEnd = periodEnd });
+        _stripeSubscriptionServiceMock.Setup(s => s.GetAsync("sub_123", null, null, default)).ReturnsAsync(StripeSubWithItem());
+
+        var result = await NewService().ChangeTierAsync(1, "Premium", 1);
+
+        result.Success.Should().BeTrue();
+        result.Message.Should().Contain("Downgrade to Premium scheduled");
+        result.EffectiveDate.Should().Be(periodEnd);
+        _stripeSubscriptionServiceMock.Verify(s => s.UpdateAsync(
+            "sub_123",
+            It.Is<SubscriptionUpdateOptions>(o => o.ProrationBehavior == "none" && o.Items!.Single().Price == "price_pro"),
+            null, default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ChangeTierAsync_StripeSubscriptionHasNoItems_ReturnsError()
+    {
+        SetUpPostTrialSubscription("Basic");
+        _subscriptionRepositoryMock.Setup(r => r.GetByCompanyIdAsync(1)).ReturnsAsync(new Subscription { Id = 1, StripeSubscriptionId = "sub_123" });
+        _stripeSubscriptionServiceMock.Setup(s => s.GetAsync("sub_123", null, null, default))
+            .ReturnsAsync(new Stripe.Subscription { Id = "sub_123", Items = new StripeList<SubscriptionItem> { Data = new List<SubscriptionItem>() } });
+
+        var result = await NewService().ChangeTierAsync(1, "Premium", 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Could not find subscription item");
+        _stripeSubscriptionServiceMock.Verify(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<SubscriptionUpdateOptions>(), null, default), Times.Never);
+    }
+
+    [Fact]
+    public async Task ChangeTierAsync_StripeThrows_ReturnsErrorWithStripeMessageAndLeavesTierUnchanged()
+    {
+        SetUpPostTrialSubscription("Basic");
+        _subscriptionRepositoryMock.Setup(r => r.GetByCompanyIdAsync(1)).ReturnsAsync(new Subscription { Id = 1, StripeSubscriptionId = "sub_123" });
+        _stripeSubscriptionServiceMock.Setup(s => s.GetAsync("sub_123", null, null, default))
+            .ThrowsAsync(new StripeException("card_declined"));
+
+        var result = await NewService().ChangeTierAsync(1, "Premium", 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("card_declined");
+        _companyRepositoryMock.Verify(r => r.UpdateSubscriptionTierAsync(It.IsAny<int>(), It.IsAny<string>()), Times.Never);
     }
 
     [Theory]

@@ -19,6 +19,7 @@ public class LotScannerAddOnService : ILotScannerAddOnService
     private readonly ISubscriptionRepository _subscriptionRepository;
     private readonly ISubscriptionAddOnRepository _addOnRepository;
     private readonly IPaymentRepository _paymentRepository;
+    private readonly SubscriptionItemService _subscriptionItemService;
     private readonly StripeOptions _stripeOptions;
     private readonly ILogger<LotScannerAddOnService> _logger;
 
@@ -26,12 +27,14 @@ public class LotScannerAddOnService : ILotScannerAddOnService
         ISubscriptionRepository subscriptionRepository,
         ISubscriptionAddOnRepository addOnRepository,
         IPaymentRepository paymentRepository,
+        SubscriptionItemService subscriptionItemService,
         IOptions<StripeOptions> stripeOptions,
         ILogger<LotScannerAddOnService> logger)
     {
         _subscriptionRepository = subscriptionRepository;
         _addOnRepository = addOnRepository;
         _paymentRepository = paymentRepository;
+        _subscriptionItemService = subscriptionItemService;
         _stripeOptions = stripeOptions.Value;
         _logger = logger;
     }
@@ -67,8 +70,7 @@ public class LotScannerAddOnService : ILotScannerAddOnService
 
         try
         {
-            var itemService = new SubscriptionItemService();
-            var item = await itemService.CreateAsync(new SubscriptionItemCreateOptions
+            var item = await _subscriptionItemService.CreateAsync(new SubscriptionItemCreateOptions
             {
                 Subscription = subscription.StripeSubscriptionId,
                 Price = _stripeOptions.AddOnPriceIdLotScanner,
@@ -121,8 +123,7 @@ public class LotScannerAddOnService : ILotScannerAddOnService
 
         try
         {
-            var itemService = new SubscriptionItemService();
-            await itemService.DeleteAsync(existing.StripeSubscriptionItemId, new SubscriptionItemDeleteOptions
+            await _subscriptionItemService.DeleteAsync(existing.StripeSubscriptionItemId, new SubscriptionItemDeleteOptions
             {
                 ProrationBehavior = "create_prorations"
             });

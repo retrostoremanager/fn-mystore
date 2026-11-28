@@ -28,17 +28,20 @@ public class SubscriptionChangeService : ISubscriptionChangeService
 
     private readonly ICompanyRepository _companyRepository;
     private readonly ISubscriptionRepository _subscriptionRepository;
+    private readonly Stripe.SubscriptionService _stripeSubscriptionService;
     private readonly StripeOptions _stripeOptions;
     private readonly ILogger<SubscriptionChangeService> _logger;
 
     public SubscriptionChangeService(
         ICompanyRepository companyRepository,
         ISubscriptionRepository subscriptionRepository,
+        Stripe.SubscriptionService stripeSubscriptionService,
         IOptions<StripeOptions> stripeOptions,
         ILogger<SubscriptionChangeService> logger)
     {
         _companyRepository = companyRepository;
         _subscriptionRepository = subscriptionRepository;
+        _stripeSubscriptionService = stripeSubscriptionService;
         _stripeOptions = stripeOptions.Value;
         _logger = logger;
     }
@@ -127,8 +130,7 @@ public class SubscriptionChangeService : ISubscriptionChangeService
 
         try
         {
-            var subscriptionService = new Stripe.SubscriptionService();
-            var stripeSub = await subscriptionService.GetAsync(subscription.StripeSubscriptionId);
+            var stripeSub = await _stripeSubscriptionService.GetAsync(subscription.StripeSubscriptionId);
             var itemId = stripeSub.Items?.Data?.FirstOrDefault()?.Id;
             if (string.IsNullOrEmpty(itemId))
             {
@@ -141,7 +143,7 @@ public class SubscriptionChangeService : ISubscriptionChangeService
 
             if (isUpgrade)
             {
-                await subscriptionService.UpdateAsync(subscription.StripeSubscriptionId, new SubscriptionUpdateOptions
+                await _stripeSubscriptionService.UpdateAsync(subscription.StripeSubscriptionId, new SubscriptionUpdateOptions
                 {
                     Items = new List<SubscriptionItemOptions>
                     {
@@ -163,7 +165,7 @@ public class SubscriptionChangeService : ISubscriptionChangeService
             }
             else
             {
-                await subscriptionService.UpdateAsync(subscription.StripeSubscriptionId, new SubscriptionUpdateOptions
+                await _stripeSubscriptionService.UpdateAsync(subscription.StripeSubscriptionId, new SubscriptionUpdateOptions
                 {
                     Items = new List<SubscriptionItemOptions>
                     {

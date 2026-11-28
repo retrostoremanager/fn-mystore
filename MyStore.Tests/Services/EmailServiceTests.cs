@@ -10,13 +10,14 @@ namespace MyStore.Tests.Services;
 /// <summary>
 /// Tests for <see cref="EmailService"/>.
 ///
-/// EmailService talks to a concrete, non-mockable Azure.Communication.Email EmailClient
-/// constructed internally from configuration, so the actual "send" path (and its retry logic)
-/// can't be unit-tested without a real ACS connection or refactoring the class to take an
-/// injectable client. These tests cover what's genuinely unit-testable: the constructor's
-/// configuration parsing/validation, and the "service not configured" branch that every public
-/// method takes when AzureCommunicationServices__ConnectionString is absent -- which is also
-/// the real-world behavior in local dev (see local-dev/README.md's documented limitation).
+/// Covers the "service not configured" branch every public method takes when
+/// AzureCommunicationServices__ConnectionString is absent (also real-world local-dev behavior),
+/// plus the constructor's configuration parsing/validation. The actual send path and its retry
+/// logic (private, exercised indirectly via the public Send*Async methods) are covered in
+/// <see cref="EmailServiceSendTests"/> using the internal test-seam constructor that swaps in a
+/// mocked EmailClient -- Azure.Communication.Email's
+/// EmailClient has virtual send methods and a protected parameterless constructor specifically
+/// so it can be mocked (e.g. with Moq), no custom wrapper interface needed.
 /// </summary>
 public class EmailServiceTests
 {
