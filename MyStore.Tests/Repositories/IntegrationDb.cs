@@ -96,4 +96,17 @@ internal static class IntegrationDb
               VALUES (@companyId, '10% Off', 'percentage', 10, 'store_wide', NOW() - INTERVAL '1 day', true, @createdByUserId)
               RETURNING id",
             new { companyId, createdByUserId });
+
+    /// <summary>Insert a subscription for the company and return its id. Required FK for subscription_addon.</summary>
+    public static Task<int> SeedSubscriptionAsync(NpgsqlConnection conn, int companyId) =>
+        conn.ExecuteScalarAsync<int>(
+            @"INSERT INTO subscription (company_id, stripe_subscription_id, stripe_customer_id, status, created_date)
+              VALUES (@companyId, @stripeSubscriptionId, @stripeCustomerId, 'active', NOW())
+              RETURNING id",
+            new
+            {
+                companyId,
+                stripeSubscriptionId = $"sub_{System.Guid.NewGuid():N}",
+                stripeCustomerId = $"cus_{System.Guid.NewGuid():N}",
+            });
 }

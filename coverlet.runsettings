@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Excludes Azure Functions isolated-worker SDK-generated scaffolding from code coverage
+  (Program.cs's minimal host bootstrap plus source-generated metadata/executor classes),
+  since none of it is hand-written application code and including it just dilutes the real
+  coverage signal. Use via (dotnet test, with the collect flag set to XPlat Code Coverage and
+  the settings flag pointed at this file).
+-->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <Exclude>
+            [MyStore.Functions]MyStore.Functions.Program,
+            [MyStore.Functions]MyStore.Functions.GeneratedFunctionMetadataProvider,
+            [MyStore.Functions]MyStore.Functions.DirectFunctionExecutor,
+            [MyStore.Functions]MyStore.Functions.FunctionExecutorAutoStartup,
+            [MyStore.Functions]MyStore.Functions.FunctionMetadataProviderAutoStartup,
+            [MyStore.Functions]MyStore.Functions.FunctionExecutorHostBuilderExtensions,
+            [MyStore.Functions]MyStore.Functions.WorkerHostBuilderFunctionMetadataProviderExtension
+          </Exclude>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>
