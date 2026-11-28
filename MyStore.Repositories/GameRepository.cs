@@ -50,7 +50,7 @@ public class GameRepository : IGameRepository
 
         await using var connection = new NpgsqlConnection(_connectionString);
         var term = $"%{query.ToLowerInvariant()}%";
-        var sql = @"SELECT id, title, console, release_date, publisher, genre, image_url
+        var sql = @"SELECT id, title, console, release_date::timestamp AS release_date, publisher, genre, image_url
                     FROM game_encyclopedia
                     WHERE LOWER(title) LIKE @p_term
                        OR LOWER(console) LIKE @p_term
