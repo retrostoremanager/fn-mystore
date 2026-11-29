@@ -58,6 +58,21 @@ public class CompanyServiceTests
         };
     }
 
+    /// <summary>
+    /// Polls (instead of a fixed sleep) until the fire-and-forget email Task.Run in the service
+    /// under test has recorded its invocation on <see cref="_emailServiceMock"/>. A fixed
+    /// `Task.Delay(200)` here was flaky under CI load -- Moq had recorded the invocation by the
+    /// time the failure message was built, just not by the time Verify ran a moment earlier.
+    /// </summary>
+    private async Task WaitForEmailServiceInvocationAsync(int timeoutMs = 2000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (_emailServiceMock.Invocations.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+    }
+
     [Fact]
     public async Task RegisterAccountAsync_ValidRequest_CreatesCompanyWithPendingStatus()
     {
@@ -548,7 +563,7 @@ public class CompanyServiceTests
         result.Success.Should().BeTrue();
         
         // Wait a bit for the async email task to start (fire-and-forget pattern)
-        await Task.Delay(200);
+        await WaitForEmailServiceInvocationAsync();
         
         // Verify email service was called with correct parameters
         _emailServiceMock.Verify(
@@ -594,7 +609,7 @@ public class CompanyServiceTests
         result.Data!.Id.Should().BeGreaterThan(0);
         
         // Verify email service was still called (attempted)
-        await Task.Delay(200); // Wait for async email task
+        await WaitForEmailServiceInvocationAsync();
         _emailServiceMock.Verify(
             e => e.SendVerificationEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()),
             Times.Once
@@ -629,7 +644,7 @@ public class CompanyServiceTests
         result.Data!.Id.Should().BeGreaterThan(0);
         
         // Verify email service was still called (attempted)
-        await Task.Delay(200); // Wait for async email task
+        await WaitForEmailServiceInvocationAsync();
         _emailServiceMock.Verify(
             e => e.SendVerificationEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()),
             Times.Once
@@ -664,7 +679,7 @@ public class CompanyServiceTests
         // Assert
         result.Success.Should().BeTrue();
         
-        await Task.Delay(200); // Wait for async email task
+        await WaitForEmailServiceInvocationAsync();
         
         // Verify the token passed to email service matches the one stored in company
         capturedToken.Should().NotBeNull();
@@ -719,7 +734,7 @@ public class CompanyServiceTests
         updatedCompany.VerificationTokenExpires.Should().NotBeNull();
         updatedCompany.VerificationTokenExpires!.Value.Should().BeCloseTo(DateTime.UtcNow.AddHours(24), TimeSpan.FromSeconds(5));
 
-        await Task.Delay(200); // Wait for async email task
+        await WaitForEmailServiceInvocationAsync();
         _emailServiceMock.Verify(
             e => e.SendVerificationEmailAsync(email, It.Is<string>(t => t != "old-token"), It.IsAny<string>(), It.IsAny<string?>()),
             Times.Once
@@ -1069,7 +1084,7 @@ public class CompanyServiceTests
         result.Success.Should().BeTrue();
         result.Data.Should().NotBeNull();
 
-        await Task.Delay(200); // Wait for async email task
+        await WaitForEmailServiceInvocationAsync();
         _emailServiceMock.Verify(
             e => e.SendVerificationEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()),
             Times.Once
@@ -1535,7 +1550,7 @@ public class CompanyServiceTests
 
         result.Success.Should().BeTrue();
         updated!.PasswordResetToken.Should().NotBeNullOrEmpty();
-        await Task.Delay(200);
+        await WaitForEmailServiceInvocationAsync();
         _emailServiceMock.Verify(e => e.SendPasswordResetEmailAsync(email, It.IsAny<string>()), Times.Once);
     }
 
