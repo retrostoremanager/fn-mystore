@@ -63,11 +63,28 @@ public class CompanyServiceTests
     /// under test has recorded its invocation on <see cref="_emailServiceMock"/>. A fixed
     /// `Task.Delay(200)` here was flaky under CI load -- Moq had recorded the invocation by the
     /// time the failure message was built, just not by the time Verify ran a moment earlier.
+    ///
+    /// Only safe for assertions that go through <c>Verify(...)</c> afterward: Moq records an
+    /// invocation in <see cref="Mock{T}.Invocations"/> as soon as a call is dispatched, which can
+    /// be a moment before that setup's <c>Callback</c> actually runs. A test that reads a variable
+    /// set by a Callback (not just whether the call happened) must wait on that variable directly
+    /// via <see cref="WaitUntilAsync"/> instead -- waiting on Invocations.Count there is racy in
+    /// the same way the original Task.Delay(200) was.
     /// </summary>
     private async Task WaitForEmailServiceInvocationAsync(int timeoutMs = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (_emailServiceMock.Invocations.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>Polls an arbitrary condition -- use for Callback-set side effects (see above).</summary>
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 10000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline)
         {
             await Task.Delay(10);
         }
@@ -678,9 +695,9 @@ public class CompanyServiceTests
 
         // Assert
         result.Success.Should().BeTrue();
-        
-        await WaitForEmailServiceInvocationAsync();
-        
+
+        await WaitUntilAsync(() => capturedToken != null);
+
         // Verify the token passed to email service matches the one stored in company
         capturedToken.Should().NotBeNull();
         capturedCompany.Should().NotBeNull();
