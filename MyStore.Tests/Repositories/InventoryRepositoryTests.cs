@@ -132,4 +132,115 @@ public class InventoryRepositoryTests
         (await repo.DeleteAsync(created.Id, companyId)).Should().BeTrue();
         (await repo.GetByIdAsync(created.Id, companyId)).Should().BeNull();
     }
+
+    [IntegrationFact]
+    public async Task FindByCompanyGameConditionAsync_MatchingRow_ReturnsItem()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var gameId = await IntegrationDb.SeedGameAsync(conn);
+
+        var repo = new InventoryRepository();
+        var created = await repo.CreateAsync(NewItem(companyId, locationId, gameId));
+
+        var found = await repo.FindByCompanyGameConditionAsync(companyId, gameId, "Good");
+
+        found.Should().NotBeNull();
+        found!.Id.Should().Be(created.Id);
+    }
+
+    [IntegrationFact]
+    public async Task FindByCompanyGameConditionAsync_NoMatchingCondition_ReturnsNull()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var gameId = await IntegrationDb.SeedGameAsync(conn);
+
+        var repo = new InventoryRepository();
+        await repo.CreateAsync(NewItem(companyId, locationId, gameId));
+
+        (await repo.FindByCompanyGameConditionAsync(companyId, gameId, "Mint")).Should().BeNull();
+    }
+
+    [IntegrationFact]
+    public async Task UpdateQuantityAsync_PositiveChange_IncreasesQuantity()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+
+        var repo = new InventoryRepository();
+        var created = await repo.CreateAsync(NewItem(companyId, locationId));
+
+        (await repo.UpdateQuantityAsync(created.Id, 2, companyId)).Should().BeTrue();
+
+        var fetched = await repo.GetByIdAsync(created.Id, companyId);
+        fetched!.Quantity.Should().Be(5);
+    }
+
+    [IntegrationFact]
+    public async Task UpdateQuantityAsync_NegativeChangeFloorsAtZero_NeverGoesNegative()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+
+        var repo = new InventoryRepository();
+        var created = await repo.CreateAsync(NewItem(companyId, locationId));
+
+        (await repo.UpdateQuantityAsync(created.Id, -100, companyId)).Should().BeTrue();
+
+        var fetched = await repo.GetByIdAsync(created.Id, companyId);
+        fetched!.Quantity.Should().Be(0);
+    }
+
+    [IntegrationFact]
+    public async Task UpdateQuantityAsync_NonExistentItem_ReturnsFalse()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var repo = new InventoryRepository();
+
+        (await repo.UpdateQuantityAsync(999999, 1, companyId)).Should().BeFalse();
+    }
+
+    [IntegrationFact]
+    public async Task GetLocationsForItemAsync_SameGameAtMultipleLocations_ReturnsAllLocations()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationA = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var locationB = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var gameId = await IntegrationDb.SeedGameAsync(conn);
+
+        var repo = new InventoryRepository();
+        var itemA = await repo.CreateAsync(NewItem(companyId, locationA, gameId));
+        await repo.CreateAsync(NewItem(companyId, locationB, gameId));
+
+        var locations = await repo.GetLocationsForItemAsync(itemA.Id, companyId);
+
+        locations.Should().HaveCount(2);
+        locations.Select(l => l.LocationId).Should().Contain(new[] { locationA, locationB });
+    }
+
+    [IntegrationFact]
+    public async Task GetLocationsForItemAsync_ItemNotFound_ReturnsEmptyList()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var repo = new InventoryRepository();
+
+        var locations = await repo.GetLocationsForItemAsync(999999, companyId);
+
+        locations.Should().BeEmpty();
+    }
 }

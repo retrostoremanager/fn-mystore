@@ -137,4 +137,130 @@ public class SalesRepositoryTests
         (await repo.DeleteAsync(created.Id, companyId)).Should().BeTrue();
         (await repo.GetByIdAsync(created.Id, companyId)).Should().BeNull();
     }
+
+    private static async Task<(int companyId, int customerId, int userId, int inventoryId, int promotionId)> SeedSaleTenantAsync()
+    {
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var customerId = await IntegrationDb.SeedCustomerAsync(conn, companyId);
+        var userId = await IntegrationDb.SeedUserAsync(conn, companyId);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var inventoryId = await IntegrationDb.SeedInventoryItemAsync(conn, companyId, locationId);
+        var promotionId = await IntegrationDb.SeedPromotionAsync(conn, companyId, userId);
+        return (companyId, customerId, userId, inventoryId, promotionId);
+    }
+
+    private static Sale NewSale(int companyId, int customerId, int userId, int inventoryId, int? promotionId = null, DateTime? saleDate = null)
+    {
+        var sale = new Sale
+        {
+            CompanyId = companyId,
+            CustomerId = customerId,
+            UserId = userId,
+            Subtotal = 19.99m,
+            Tax = 0m,
+            Total = 19.99m,
+            PaymentMethod = "Cash",
+            SaleDate = saleDate ?? default,
+            Items = { new SaleItem { InventoryItemId = inventoryId, Quantity = 1, UnitPrice = 19.99m, TotalPrice = 19.99m, PromotionId = promotionId } },
+        };
+        if (promotionId.HasValue)
+        {
+            sale.AppliedPromotions.Add(new AppliedPromotion { PromotionId = promotionId.Value, PromotionName = "10% Off", DiscountAmount = 2.00m });
+        }
+        return sale;
+    }
+
+    [IntegrationFact]
+    public async Task GetAllAsync_ReturnsSalesWithItemsAndPromotions()
+    {
+        IntegrationDb.UseForRepositories();
+        var (companyId, customerId, userId, inventoryId, promotionId) = await SeedSaleTenantAsync();
+        var repo = new SalesRepository();
+        var created = await repo.CreateAsync(NewSale(companyId, customerId, userId, inventoryId, promotionId));
+
+        var all = await repo.GetAllAsync(companyId);
+
+        var match = all.Should().ContainSingle(s => s.Id == created.Id).Subject;
+        match.Items.Should().ContainSingle();
+        match.AppliedPromotions.Should().ContainSingle(p => p.PromotionId == promotionId);
+    }
+
+    [IntegrationFact]
+    public async Task GetAllAsync_NoSalesForCompany_ReturnsEmptyList()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var repo = new SalesRepository();
+
+        (await repo.GetAllAsync(companyId)).Should().BeEmpty();
+    }
+
+    [IntegrationFact]
+    public async Task GetByCustomerIdAsync_FiltersByCustomer()
+    {
+        IntegrationDb.UseForRepositories();
+        var (companyId, customerId, userId, inventoryId, _) = await SeedSaleTenantAsync();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var otherCustomerId = await IntegrationDb.SeedCustomerAsync(conn, companyId);
+        var repo = new SalesRepository();
+        var created = await repo.CreateAsync(NewSale(companyId, customerId, userId, inventoryId));
+        await repo.CreateAsync(NewSale(companyId, otherCustomerId, userId, inventoryId));
+
+        var result = await repo.GetByCustomerIdAsync(customerId, companyId);
+
+        result.Should().ContainSingle(s => s.Id == created.Id);
+        result.Should().OnlyContain(s => s.CustomerId == customerId);
+    }
+
+    [IntegrationFact]
+    public async Task GetByUserIdAsync_FiltersByUser()
+    {
+        IntegrationDb.UseForRepositories();
+        var (companyId, customerId, userId, inventoryId, _) = await SeedSaleTenantAsync();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var otherUserId = await IntegrationDb.SeedUserAsync(conn, companyId);
+        var repo = new SalesRepository();
+        var created = await repo.CreateAsync(NewSale(companyId, customerId, userId, inventoryId));
+        await repo.CreateAsync(NewSale(companyId, customerId, otherUserId, inventoryId));
+
+        var result = await repo.GetByUserIdAsync(userId, companyId);
+
+        result.Should().ContainSingle(s => s.Id == created.Id);
+        result.Should().OnlyContain(s => s.UserId == userId);
+    }
+
+    [IntegrationFact]
+    public async Task GetByDateRangeAsync_FiltersBySaleDate()
+    {
+        IntegrationDb.UseForRepositories();
+        var (companyId, customerId, userId, inventoryId, _) = await SeedSaleTenantAsync();
+        var repo = new SalesRepository();
+        var inRange = await repo.CreateAsync(NewSale(companyId, customerId, userId, inventoryId, saleDate: new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc)));
+        await repo.CreateAsync(NewSale(companyId, customerId, userId, inventoryId, saleDate: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
+
+        var result = await repo.GetByDateRangeAsync(
+            new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc),
+            companyId);
+
+        result.Should().ContainSingle(s => s.Id == inRange.Id);
+    }
+
+    [IntegrationFact]
+    public async Task GetByDateRangeAsync_NoSalesInRange_ReturnsEmptyList()
+    {
+        IntegrationDb.UseForRepositories();
+        var (companyId, customerId, userId, inventoryId, _) = await SeedSaleTenantAsync();
+        var repo = new SalesRepository();
+        await repo.CreateAsync(NewSale(companyId, customerId, userId, inventoryId, saleDate: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
+
+        var result = await repo.GetByDateRangeAsync(
+            new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc),
+            companyId);
+
+        result.Should().BeEmpty();
+    }
 }

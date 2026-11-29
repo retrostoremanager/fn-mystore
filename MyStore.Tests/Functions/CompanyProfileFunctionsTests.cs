@@ -1273,6 +1273,83 @@ public class CompanyProfileFunctionsTests
     }
 
     #endregion
+
+    #region DeleteLogo Tests
+
+    [Fact]
+    public async Task DeleteLogo_Success_Returns200OK()
+    {
+        _companyRepoMock.Setup(r => r.GetProfileAsync(TestCompanyId)).ReturnsAsync(CreateTestProfile());
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.DeleteLogo(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        _fakeLogoStorage.DeleteCalled.Should().BeTrue();
+        _companyRepoMock.Verify(r => r.UpdateProfileAsync(TestCompanyId, It.Is<CompanyProfileUpdateRequest>(u => u.LogoUrl == string.Empty)), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteLogo_NoCompanyId_Returns401Unauthorized()
+    {
+        var req = TestHelpers.CreateHttpRequestData(TestHelpers.CreateMockFunctionContext());
+
+        var result = await _functions.DeleteLogo(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task DeleteLogo_RepositoryThrows_Returns500InternalServerError()
+    {
+        _companyRepoMock.Setup(r => r.UpdateProfileAsync(TestCompanyId, It.IsAny<CompanyProfileUpdateRequest>())).ThrowsAsync(new Exception("db down"));
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.DeleteLogo(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region GetLocations Tests
+
+    [Fact]
+    public async Task GetLocations_Success_Returns200WithLocations()
+    {
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId))
+            .ReturnsAsync(new List<Location> { new() { Id = 1, CompanyId = TestCompanyId, Name = "Main" } });
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.GetLocations(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await TestHelpers.ReadResponseBody(result);
+        body.Should().Contain("Main");
+    }
+
+    [Fact]
+    public async Task GetLocations_NoCompanyId_Returns401Unauthorized()
+    {
+        var req = TestHelpers.CreateHttpRequestData(TestHelpers.CreateMockFunctionContext());
+
+        var result = await _functions.GetLocations(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task GetLocations_RepositoryThrows_Returns500InternalServerError()
+    {
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId)).ThrowsAsync(new Exception("db down"));
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.GetLocations(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
 }
 
 /// <summary>

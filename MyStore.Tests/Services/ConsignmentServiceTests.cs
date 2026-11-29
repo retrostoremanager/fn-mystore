@@ -624,4 +624,165 @@ public class ConsignmentServiceTests
             Times.Once);
         _inventoryRepositoryMock.Verify(i => i.UpdateQuantityAsync(70, -1, 13), Times.Once);
     }
+
+    #region GetAllAsync Tests
+
+    [Fact]
+    public async Task GetAllAsync_Success_ReturnsItems()
+    {
+        _repositoryMock.Setup(r => r.GetAllAsync(1, null)).ReturnsAsync(new List<ConsignmentItem> { new() { Id = 1, CompanyId = 1 } });
+
+        var result = await _service.GetAllAsync(1);
+
+        result.Success.Should().BeTrue();
+        result.Data.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_WithStatusFilter_PassesStatusToRepository()
+    {
+        _repositoryMock.Setup(r => r.GetAllAsync(1, "active")).ReturnsAsync(new List<ConsignmentItem>());
+
+        await _service.GetAllAsync(1, "active");
+
+        _repositoryMock.Verify(r => r.GetAllAsync(1, "active"), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetAllAsync(1, null)).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.GetAllAsync(1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Failed to retrieve consignment items");
+    }
+
+    #endregion
+
+    #region CreateAsync Tests
+
+    [Fact]
+    public async Task CreateAsync_Valid_SetsCompanyIdStatusAndCreatedAt()
+    {
+        var item = new ConsignmentItem { Description = "Game lot" };
+        ConsignmentItem? captured = null;
+        _repositoryMock.Setup(r => r.CreateAsync(It.IsAny<ConsignmentItem>()))
+            .Callback<ConsignmentItem>(i => captured = i)
+            .ReturnsAsync((ConsignmentItem i) => { i.Id = 5; return i; });
+
+        var result = await _service.CreateAsync(item, companyId: 1);
+
+        result.Success.Should().BeTrue();
+        result.Data!.Id.Should().Be(5);
+        captured!.CompanyId.Should().Be(1);
+        captured.Status.Should().Be("active");
+        captured.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task CreateAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.CreateAsync(It.IsAny<ConsignmentItem>())).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.CreateAsync(new ConsignmentItem(), companyId: 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Failed to create consignment item");
+    }
+
+    #endregion
+
+    #region UpdateAsync Tests
+
+    [Fact]
+    public async Task UpdateAsync_NotFound_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ReturnsAsync((ConsignmentItem?)null);
+
+        var result = await _service.UpdateAsync(new ConsignmentItem { Id = 1 }, companyId: 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("not found");
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<ConsignmentItem>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Found_UpdatesAndReturnsSuccess()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ReturnsAsync(new ConsignmentItem { Id = 1, CompanyId = 1 });
+        var updateRequest = new ConsignmentItem { Id = 1, Description = "Updated description" };
+        _repositoryMock.Setup(r => r.UpdateAsync(It.IsAny<ConsignmentItem>())).ReturnsAsync((ConsignmentItem i) => i);
+
+        var result = await _service.UpdateAsync(updateRequest, companyId: 1);
+
+        result.Success.Should().BeTrue();
+        result.Data!.Description.Should().Be("Updated description");
+        result.Data.CompanyId.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_RepositoryUpdateReturnsNull_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ReturnsAsync(new ConsignmentItem { Id = 1, CompanyId = 1 });
+        _repositoryMock.Setup(r => r.UpdateAsync(It.IsAny<ConsignmentItem>())).ReturnsAsync((ConsignmentItem?)null);
+
+        var result = await _service.UpdateAsync(new ConsignmentItem { Id = 1 }, companyId: 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Failed to update");
+    }
+
+    [Fact]
+    public async Task UpdateAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.UpdateAsync(new ConsignmentItem { Id = 1 }, companyId: 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Failed to update consignment item");
+    }
+
+    #endregion
+
+    #region GetPayoutsAsync Tests
+
+    [Fact]
+    public async Task GetPayoutsAsync_ItemNotFound_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ReturnsAsync((ConsignmentItem?)null);
+
+        var result = await _service.GetPayoutsAsync(1, 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("not found");
+        _repositoryMock.Verify(r => r.GetPayoutsAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetPayoutsAsync_ItemFound_ReturnsPayouts()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ReturnsAsync(new ConsignmentItem { Id = 1, CompanyId = 1 });
+        _repositoryMock.Setup(r => r.GetPayoutsAsync(1, 1)).ReturnsAsync(new List<ConsignmentPayout> { new() { Id = 1, ConsignmentItemId = 1 } });
+
+        var result = await _service.GetPayoutsAsync(1, 1);
+
+        result.Success.Should().BeTrue();
+        result.Data.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task GetPayoutsAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByIdAsync(1, 1)).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.GetPayoutsAsync(1, 1);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Failed to retrieve consignment payouts");
+    }
+
+    #endregion
 }
