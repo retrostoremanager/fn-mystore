@@ -24,10 +24,12 @@ namespace MyStore.Tests.Repositories;
 [Collection("ConnectionStringEnv")]
 public class InventoryRepositoryTests
 {
-    private static InventoryItem NewItem(int companyId, int locationId, string? gameId = null) => new()
+    private static InventoryItem NewItem(int companyId, int locationId, string? gameId = null, string? name = null, string? category = null) => new()
     {
         CompanyId = companyId,
         LocationId = locationId,
+        Name = name ?? "",
+        Category = category ?? "",
         Quantity = 3,
         SellPrice = 59.99m,
         BuyPrice = 25.00m,
@@ -97,6 +99,48 @@ public class InventoryRepositoryTests
         updated.Should().NotBeNull();
         updated!.SellPrice.Should().Be(74.99m);
         updated.BuyPrice.Should().Be(30.00m);
+    }
+
+    // Regression: CreateAsync/UpdateAsync's hand-written SQL never included the name/category
+    // columns, so a shop's own item name and category were silently dropped on every create and
+    // update -- the API response looked right (returned the in-memory object) but a re-read from
+    // the DB showed it was never actually persisted. Only a real round trip against the actual
+    // schema catches a column missing from an INSERT/UPDATE list; a mocked unit test can't.
+    [IntegrationFact]
+    public async Task CreateAsync_WithNameAndCategory_PersistsBothFields()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+
+        var repo = new InventoryRepository();
+        var created = await repo.CreateAsync(NewItem(companyId, locationId, name: "SNES Console (Model 1)", category: "Console"));
+
+        var fetched = await repo.GetByIdAsync(created.Id, companyId);
+
+        fetched!.Name.Should().Be("SNES Console (Model 1)");
+        fetched.Category.Should().Be("Console");
+    }
+
+    [IntegrationFact]
+    public async Task UpdateAsync_ChangesNameAndCategory_PersistsBothFields()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+
+        var repo = new InventoryRepository();
+        var created = await repo.CreateAsync(NewItem(companyId, locationId, name: "Old Name", category: "Old Category"));
+
+        var update = NewItem(companyId, locationId, name: "New Name", category: "New Category");
+        await repo.UpdateAsync(created.Id, update, companyId);
+
+        var fetched = await repo.GetByIdAsync(created.Id, companyId);
+
+        fetched!.Name.Should().Be("New Name");
+        fetched.Category.Should().Be("New Category");
     }
 
     [IntegrationFact]
