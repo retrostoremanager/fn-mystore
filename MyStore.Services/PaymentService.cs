@@ -14,17 +14,23 @@ public class PaymentService : IPaymentService
 {
     private readonly IPaymentRepository _paymentRepository;
     private readonly ICompanyRepository _companyRepository;
+    private readonly Stripe.CustomerService _stripeCustomerService;
+    private readonly Stripe.PaymentMethodService _stripePaymentMethodService;
     private readonly string? _stripeSecretKey;
     private readonly ILogger<PaymentService> _logger;
 
     public PaymentService(
         IPaymentRepository paymentRepository,
         ICompanyRepository companyRepository,
+        Stripe.CustomerService stripeCustomerService,
+        Stripe.PaymentMethodService stripePaymentMethodService,
         IConfiguration configuration,
         ILogger<PaymentService> logger)
     {
         _paymentRepository = paymentRepository;
         _companyRepository = companyRepository;
+        _stripeCustomerService = stripeCustomerService;
+        _stripePaymentMethodService = stripePaymentMethodService;
         _logger = logger;
         _stripeSecretKey = configuration["Stripe:SecretKey"];
     }
@@ -63,8 +69,7 @@ public class PaymentService : IPaymentService
             }
             else
             {
-                var customerService = new Stripe.CustomerService();
-                var customer = await customerService.CreateAsync(new CustomerCreateOptions
+                var customer = await _stripeCustomerService.CreateAsync(new CustomerCreateOptions
                 {
                     Email = company.Email,
                     Metadata = new Dictionary<string, string> { { "company_id", companyId.ToString() } }
@@ -73,14 +78,13 @@ public class PaymentService : IPaymentService
                 _logger.LogInformation("Created Stripe customer {CustomerId} for company {CompanyId}", stripeCustomerId, companyId);
             }
 
-            var paymentMethodService = new Stripe.PaymentMethodService();
-            var stripePaymentMethod = await paymentMethodService.GetAsync(request.PaymentMethodId);
+            var stripePaymentMethod = await _stripePaymentMethodService.GetAsync(request.PaymentMethodId);
             if (stripePaymentMethod == null)
             {
                 return ApiResponse<StorePaymentMethodResponse>.ErrorResponse("Invalid payment method.");
             }
 
-            await paymentMethodService.AttachAsync(request.PaymentMethodId, new PaymentMethodAttachOptions
+            await _stripePaymentMethodService.AttachAsync(request.PaymentMethodId, new PaymentMethodAttachOptions
             {
                 Customer = stripeCustomerId
             });
@@ -144,13 +148,11 @@ public class PaymentService : IPaymentService
 
             if (methodsNeedingBackfill.Count > 0 && !string.IsNullOrWhiteSpace(_stripeSecretKey))
             {
-                var paymentMethodService = new Stripe.PaymentMethodService(new StripeClient(_stripeSecretKey));
-
                 foreach (var method in methodsNeedingBackfill)
                 {
                     try
                     {
-                        var stripePaymentMethod = await paymentMethodService.GetAsync(method.StripePaymentMethodId);
+                        var stripePaymentMethod = await _stripePaymentMethodService.GetAsync(method.StripePaymentMethodId);
                         var brand = stripePaymentMethod.Card?.Brand;
                         if (!string.IsNullOrEmpty(brand))
                         {
@@ -201,8 +203,7 @@ public class PaymentService : IPaymentService
 
             await _paymentRepository.SetDefaultAsync(companyId, paymentMethodId);
 
-            var customerService = new Stripe.CustomerService();
-            await customerService.UpdateAsync(paymentMethod.StripeCustomerId, new CustomerUpdateOptions
+            await _stripeCustomerService.UpdateAsync(paymentMethod.StripeCustomerId, new CustomerUpdateOptions
             {
                 InvoiceSettings = new CustomerInvoiceSettingsOptions
                 {
@@ -269,8 +270,7 @@ public class PaymentService : IPaymentService
                 return ApiResponse<object>.ErrorResponse("Failed to delete payment method.");
             }
 
-            var paymentMethodService = new Stripe.PaymentMethodService();
-            await paymentMethodService.DetachAsync(paymentMethod.StripePaymentMethodId);
+            await _stripePaymentMethodService.DetachAsync(paymentMethod.StripePaymentMethodId);
 
             if (paymentMethod.IsDefault)
             {
@@ -278,8 +278,7 @@ public class PaymentService : IPaymentService
                 if (newDefault != null)
                 {
                     await _paymentRepository.SetDefaultAsync(companyId, newDefault.Id);
-                    var customerService = new Stripe.CustomerService();
-                    await customerService.UpdateAsync(paymentMethod.StripeCustomerId, new CustomerUpdateOptions
+                    await _stripeCustomerService.UpdateAsync(paymentMethod.StripeCustomerId, new CustomerUpdateOptions
                     {
                         InvoiceSettings = new CustomerInvoiceSettingsOptions
                         {

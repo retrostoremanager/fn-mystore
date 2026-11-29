@@ -2130,4 +2130,260 @@ public class BillingFunctionsTests
         data.GetProperty("status").GetString().Should().Be("active");
         data.GetProperty("nextInvoiceAmount").ValueKind.Should().Be(JsonValueKind.Null);
     }
+
+    #region StorePaymentMethod Tests
+
+    [Fact]
+    public async Task StorePaymentMethod_ValidRequest_Returns201Created()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new StorePaymentMethodRequest { PaymentMethodId = "pm_1" });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.StorePaymentMethodAsync(companyId, It.IsAny<StorePaymentMethodRequest>()))
+            .ReturnsAsync(ApiResponse<StorePaymentMethodResponse>.SuccessResponse(new StorePaymentMethodResponse { Id = 1 }, "ok"));
+
+        var result = await _functions.StorePaymentMethod(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task StorePaymentMethod_ServiceError_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new StorePaymentMethodRequest { PaymentMethodId = "pm_1" });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.StorePaymentMethodAsync(companyId, It.IsAny<StorePaymentMethodRequest>()))
+            .ReturnsAsync(ApiResponse<StorePaymentMethodResponse>.ErrorResponse("Invalid payment method."));
+
+        var result = await _functions.StorePaymentMethod(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task StorePaymentMethod_InvalidRequestBody_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("not json", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+
+        var result = await _functions.StorePaymentMethod(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _paymentServiceMock.Verify(s => s.StorePaymentMethodAsync(It.IsAny<int>(), It.IsAny<StorePaymentMethodRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StorePaymentMethod_NoCompanyId_Returns401Unauthorized()
+    {
+        var body = JsonSerializer.Serialize(new StorePaymentMethodRequest { PaymentMethodId = "pm_1" });
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, new Dictionary<string, string>());
+
+        var result = await _functions.StorePaymentMethod(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task StorePaymentMethod_ServiceThrows_Returns500InternalServerError()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new StorePaymentMethodRequest { PaymentMethodId = "pm_1" });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.StorePaymentMethodAsync(companyId, It.IsAny<StorePaymentMethodRequest>()))
+            .ThrowsAsync(new Exception("boom"));
+
+        var result = await _functions.StorePaymentMethod(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region ChangeSubscriptionTier Tests
+
+    [Fact]
+    public async Task ChangeSubscriptionTier_ValidRequest_Returns200OK()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new ChangeSubscriptionTierRequest { Tier = "Premium", LocationCount = 1 });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _subscriptionChangeServiceMock.Setup(s => s.ChangeTierAsync(companyId, "Premium", 1))
+            .ReturnsAsync(new SubscriptionChangeResult { Success = true, Message = "Upgraded." });
+
+        var result = await _functions.ChangeSubscriptionTier(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ChangeSubscriptionTier_MissingTier_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new ChangeSubscriptionTierRequest { Tier = "", LocationCount = 1 });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+
+        var result = await _functions.ChangeSubscriptionTier(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _subscriptionChangeServiceMock.Verify(s => s.ChangeTierAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ChangeSubscriptionTier_ServiceFails_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new ChangeSubscriptionTierRequest { Tier = "Enterprise", LocationCount = 10 });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _subscriptionChangeServiceMock.Setup(s => s.ChangeTierAsync(companyId, "Enterprise", 10))
+            .ReturnsAsync(new SubscriptionChangeResult { Success = false, Message = "Cannot downgrade." });
+
+        var result = await _functions.ChangeSubscriptionTier(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ChangeSubscriptionTier_NoCompanyId_Returns401Unauthorized()
+    {
+        var body = JsonSerializer.Serialize(new ChangeSubscriptionTierRequest { Tier = "Premium" });
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, new Dictionary<string, string>());
+
+        var result = await _functions.ChangeSubscriptionTier(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ChangeSubscriptionTier_ServiceThrows_Returns500InternalServerError()
+    {
+        var companyId = 5;
+        var body = JsonSerializer.Serialize(new ChangeSubscriptionTierRequest { Tier = "Premium", LocationCount = 1 });
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody(body, headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _subscriptionChangeServiceMock.Setup(s => s.ChangeTierAsync(companyId, "Premium", 1)).ThrowsAsync(new Exception("boom"));
+
+        var result = await _functions.ChangeSubscriptionTier(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region SubscribeLotScannerAddOn Tests
+
+    [Fact]
+    public async Task SubscribeLotScannerAddOn_Success_Returns200OK()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _lotScannerAddOnServiceMock.Setup(s => s.SubscribeAsync(companyId))
+            .ReturnsAsync(new AddOnChangeResult { Success = true, Message = "Enabled." });
+
+        var result = await _functions.SubscribeLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task SubscribeLotScannerAddOn_ServiceFails_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _lotScannerAddOnServiceMock.Setup(s => s.SubscribeAsync(companyId))
+            .ReturnsAsync(new AddOnChangeResult { Success = false, Message = "No payment method." });
+
+        var result = await _functions.SubscribeLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task SubscribeLotScannerAddOn_NoCompanyId_Returns401Unauthorized()
+    {
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", new Dictionary<string, string>());
+
+        var result = await _functions.SubscribeLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task SubscribeLotScannerAddOn_ServiceThrows_Returns500InternalServerError()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _lotScannerAddOnServiceMock.Setup(s => s.SubscribeAsync(companyId)).ThrowsAsync(new Exception("boom"));
+
+        var result = await _functions.SubscribeLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region CancelLotScannerAddOn Tests
+
+    [Fact]
+    public async Task CancelLotScannerAddOn_Success_Returns200OK()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _lotScannerAddOnServiceMock.Setup(s => s.CancelAsync(companyId))
+            .ReturnsAsync(new AddOnChangeResult { Success = true, Message = "Canceled." });
+
+        var result = await _functions.CancelLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task CancelLotScannerAddOn_ServiceFails_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _lotScannerAddOnServiceMock.Setup(s => s.CancelAsync(companyId))
+            .ReturnsAsync(new AddOnChangeResult { Success = false, Message = "No active add-on." });
+
+        var result = await _functions.CancelLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task CancelLotScannerAddOn_NoCompanyId_Returns401Unauthorized()
+    {
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", new Dictionary<string, string>());
+
+        var result = await _functions.CancelLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task CancelLotScannerAddOn_ServiceThrows_Returns500InternalServerError()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _lotScannerAddOnServiceMock.Setup(s => s.CancelAsync(companyId)).ThrowsAsync(new Exception("boom"));
+
+        var result = await _functions.CancelLotScannerAddOn(request);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
 }

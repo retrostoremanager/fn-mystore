@@ -657,4 +657,337 @@ public class AccountFunctionsTests
     }
 
     #endregion
+
+    #region GetCompanyBySlug Tests
+
+    [Fact]
+    public async Task GetCompanyBySlug_Found_Returns200OK()
+    {
+        var apiResponse = ApiResponse<CompanyBySlugResponse?>.SuccessResponse(
+            new CompanyBySlugResponse { Id = 1, CompanyName = "Acme", Slug = "acme" }, "Company found.");
+        _serviceMock.Setup(s => s.GetCompanyBySlugAsync("acme")).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData();
+
+        var result = await _functions.GetCompanyBySlug(httpRequestData, "acme");
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GetCompanyBySlug_BlankSlug_Returns400BadRequest()
+    {
+        var httpRequestData = TestHelpers.CreateHttpRequestData();
+
+        var result = await _functions.GetCompanyBySlug(httpRequestData, "  ");
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _serviceMock.Verify(s => s.GetCompanyBySlugAsync(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetCompanyBySlug_NotFound_Returns404NotFound()
+    {
+        var apiResponse = ApiResponse<CompanyBySlugResponse?>.ErrorResponse("Company not found.");
+        _serviceMock.Setup(s => s.GetCompanyBySlugAsync("missing")).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData();
+
+        var result = await _functions.GetCompanyBySlug(httpRequestData, "missing");
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetCompanyBySlug_ServiceException_Returns500InternalServerError()
+    {
+        _serviceMock.Setup(s => s.GetCompanyBySlugAsync("acme")).ThrowsAsync(new Exception("db down"));
+        var httpRequestData = TestHelpers.CreateHttpRequestData();
+
+        var result = await _functions.GetCompanyBySlug(httpRequestData, "acme");
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region Login Tests
+
+    [Fact]
+    public async Task Login_ValidCredentials_Returns200OKWithToken()
+    {
+        var request = new LoginRequest { Email = "a@test.com", Password = "pw", Slug = "acme" };
+        var apiResponse = ApiResponse<LoginResponse>.SuccessResponse(
+            new LoginResponse { Token = "jwt-token", CompanyId = 1, Email = "a@test.com" }, "Login successful.");
+        _serviceMock.Setup(s => s.LoginAsync(It.IsAny<LoginRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.Login(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Login_InvalidCredentials_Returns401Unauthorized()
+    {
+        var request = new LoginRequest { Email = "a@test.com", Password = "wrong", Slug = "acme" };
+        var apiResponse = ApiResponse<LoginResponse>.ErrorResponse("Invalid email or password.");
+        _serviceMock.Setup(s => s.LoginAsync(It.IsAny<LoginRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.Login(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Login_InvalidRequestBody_Returns400BadRequest()
+    {
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: "invalid json");
+
+        var result = await _functions.Login(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _serviceMock.Verify(s => s.LoginAsync(It.IsAny<LoginRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Login_ServiceException_Returns500InternalServerError()
+    {
+        var request = new LoginRequest { Email = "a@test.com", Password = "pw", Slug = "acme" };
+        _serviceMock.Setup(s => s.LoginAsync(It.IsAny<LoginRequest>())).ThrowsAsync(new Exception("db down"));
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.Login(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region VerifyEmail Tests
+
+    private static HttpRequestData RequestWithQuery(string queryString) =>
+        TestHelpers.CreateHttpRequestDataWithRawBody("", null, "accounts/verify-email" + queryString);
+
+    [Fact]
+    public async Task VerifyEmail_ValidToken_Returns200OK()
+    {
+        var apiResponse = ApiResponse<VerifyEmailResponse>.SuccessResponse(
+            new VerifyEmailResponse { Success = true, Message = "Verified.", Email = "a@test.com", Status = "Active" },
+            "Email verified successfully.");
+        _serviceMock.Setup(s => s.VerifyEmailAsync("tok")).ReturnsAsync(apiResponse);
+
+        var result = await _functions.VerifyEmail(RequestWithQuery("?token=tok"));
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task VerifyEmail_MissingToken_Returns400BadRequest()
+    {
+        var result = await _functions.VerifyEmail(RequestWithQuery(""));
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _serviceMock.Verify(s => s.VerifyEmailAsync(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyEmail_ExpiredToken_Returns410Gone()
+    {
+        var apiResponse = ApiResponse<VerifyEmailResponse>.ErrorResponse(
+            "Your verification link has expired.", new List<string> { "Token expired" });
+        _serviceMock.Setup(s => s.VerifyEmailAsync("tok")).ReturnsAsync(apiResponse);
+
+        var result = await _functions.VerifyEmail(RequestWithQuery("?token=tok"));
+
+        result.StatusCode.Should().Be(HttpStatusCode.Gone);
+    }
+
+    [Fact]
+    public async Task VerifyEmail_InvalidToken_Returns404NotFound()
+    {
+        var apiResponse = ApiResponse<VerifyEmailResponse>.ErrorResponse(
+            "Invalid verification link.", new List<string> { "Invalid token" });
+        _serviceMock.Setup(s => s.VerifyEmailAsync("bad")).ReturnsAsync(apiResponse);
+
+        var result = await _functions.VerifyEmail(RequestWithQuery("?token=bad"));
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task VerifyEmail_ServiceException_Returns500InternalServerError()
+    {
+        _serviceMock.Setup(s => s.VerifyEmailAsync("tok")).ThrowsAsync(new Exception("db down"));
+
+        var result = await _functions.VerifyEmail(RequestWithQuery("?token=tok"));
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region ForgotPassword Tests
+
+    [Fact]
+    public async Task ForgotPassword_ValidEmail_Returns200OK()
+    {
+        var request = new ForgotPasswordRequest { Email = "a@test.com" };
+        var apiResponse = ApiResponse<ForgotPasswordResponse>.SuccessResponse(
+            new ForgotPasswordResponse { Success = true, Message = "Sent." }, "Sent.");
+        _serviceMock.Setup(s => s.ForgotPasswordAsync(It.IsAny<ForgotPasswordRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.ForgotPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_RateLimited_Returns429TooManyRequests()
+    {
+        var request = new ForgotPasswordRequest { Email = "a@test.com" };
+        var apiResponse = ApiResponse<ForgotPasswordResponse>.ErrorResponse(
+            "Too many reset requests.", new List<string> { "Rate limit exceeded." });
+        _serviceMock.Setup(s => s.ForgotPasswordAsync(It.IsAny<ForgotPasswordRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.ForgotPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_InvalidRequestBody_Returns400BadRequest()
+    {
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: "invalid json");
+
+        var result = await _functions.ForgotPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _serviceMock.Verify(s => s.ForgotPasswordAsync(It.IsAny<ForgotPasswordRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_ServiceException_Returns500InternalServerError()
+    {
+        var request = new ForgotPasswordRequest { Email = "a@test.com" };
+        _serviceMock.Setup(s => s.ForgotPasswordAsync(It.IsAny<ForgotPasswordRequest>())).ThrowsAsync(new Exception("db down"));
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.ForgotPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region ResetPassword Tests
+
+    [Fact]
+    public async Task ResetPassword_ValidRequest_Returns200OK()
+    {
+        var request = new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" };
+        var apiResponse = ApiResponse<ResetPasswordResponse>.SuccessResponse(
+            new ResetPasswordResponse { Success = true, Message = "Reset." }, "Reset.");
+        _serviceMock.Setup(s => s.ResetPasswordAsync(It.IsAny<ResetPasswordRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.ResetPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ResetPassword_ExpiredToken_Returns410Gone()
+    {
+        var request = new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" };
+        var apiResponse = ApiResponse<ResetPasswordResponse>.ErrorResponse(
+            "Your reset link has expired.", new List<string> { "Token expired" });
+        _serviceMock.Setup(s => s.ResetPasswordAsync(It.IsAny<ResetPasswordRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.ResetPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Gone);
+    }
+
+    [Fact]
+    public async Task ResetPassword_InvalidRequestBody_Returns400BadRequest()
+    {
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: "invalid json");
+
+        var result = await _functions.ResetPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _serviceMock.Verify(s => s.ResetPasswordAsync(It.IsAny<ResetPasswordRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ResetPassword_ServiceException_Returns500InternalServerError()
+    {
+        var request = new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" };
+        _serviceMock.Setup(s => s.ResetPasswordAsync(It.IsAny<ResetPasswordRequest>())).ThrowsAsync(new Exception("db down"));
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.ResetPassword(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region SetPasswordForInvite Tests
+
+    [Fact]
+    public async Task SetPasswordForInvite_ValidRequest_Returns200OK()
+    {
+        var request = new SetPasswordFromInviteRequest { Token = "tok", Password = "ValidPass123" };
+        var apiResponse = ApiResponse<SetPasswordFromInviteResponse>.SuccessResponse(
+            new SetPasswordFromInviteResponse { Success = true, Slug = "acme", Message = "Set." }, "Set.");
+        _userServiceMock.Setup(s => s.SetPasswordFromInviteAsync(It.IsAny<SetPasswordFromInviteRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.SetPasswordForInvite(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task SetPasswordForInvite_ExpiredToken_Returns410Gone()
+    {
+        var request = new SetPasswordFromInviteRequest { Token = "tok", Password = "ValidPass123" };
+        var apiResponse = ApiResponse<SetPasswordFromInviteResponse>.ErrorResponse(
+            "Invite link has expired.", new List<string> { "Token expired" });
+        _userServiceMock.Setup(s => s.SetPasswordFromInviteAsync(It.IsAny<SetPasswordFromInviteRequest>())).ReturnsAsync(apiResponse);
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.SetPasswordForInvite(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Gone);
+    }
+
+    [Fact]
+    public async Task SetPasswordForInvite_InvalidRequestBody_Returns400BadRequest()
+    {
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: "invalid json");
+
+        var result = await _functions.SetPasswordForInvite(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _userServiceMock.Verify(s => s.SetPasswordFromInviteAsync(It.IsAny<SetPasswordFromInviteRequest>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetPasswordForInvite_ServiceException_Returns500InternalServerError()
+    {
+        var request = new SetPasswordFromInviteRequest { Token = "tok", Password = "ValidPass123" };
+        _userServiceMock.Setup(s => s.SetPasswordFromInviteAsync(It.IsAny<SetPasswordFromInviteRequest>())).ThrowsAsync(new Exception("db down"));
+        var httpRequestData = TestHelpers.CreateHttpRequestData(body: request);
+
+        var result = await _functions.SetPasswordForInvite(httpRequestData);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
 }

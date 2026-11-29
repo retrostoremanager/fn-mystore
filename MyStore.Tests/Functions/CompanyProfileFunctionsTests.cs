@@ -1000,6 +1000,279 @@ public class CompanyProfileFunctionsTests
     }
 
     #endregion
+
+    #region CreateLocation Tests
+
+    [Fact]
+    public async Task CreateLocation_ValidRequest_Returns201Created()
+    {
+        _companyRepoMock.Setup(r => r.GetByIdAsync(TestCompanyId)).ReturnsAsync(new Company { Id = TestCompanyId, SubscriptionTier = "Premium" });
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId)).ReturnsAsync(new List<Location>());
+        _locationRepoMock.Setup(r => r.CreateAsync(It.IsAny<Location>())).ReturnsAsync(7);
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationCreateRequest { Name = "Downtown" });
+
+        var result = await _functions.CreateLocation(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task CreateLocation_CompanyNotFound_Returns404NotFound()
+    {
+        _companyRepoMock.Setup(r => r.GetByIdAsync(TestCompanyId)).ReturnsAsync((Company?)null);
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationCreateRequest { Name = "Downtown" });
+
+        var result = await _functions.CreateLocation(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task CreateLocation_TierLimitReached_Returns400BadRequest()
+    {
+        _companyRepoMock.Setup(r => r.GetByIdAsync(TestCompanyId)).ReturnsAsync(new Company { Id = TestCompanyId, SubscriptionTier = "Basic" });
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId)).ReturnsAsync(new List<Location> { new() { Id = 1, CompanyId = TestCompanyId } });
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationCreateRequest { Name = "Downtown" });
+
+        var result = await _functions.CreateLocation(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await TestHelpers.ReadResponseBody(result);
+        body.Should().Contain("Basic plan allows 1");
+    }
+
+    [Fact]
+    public async Task CreateLocation_MissingName_Returns400BadRequest()
+    {
+        _companyRepoMock.Setup(r => r.GetByIdAsync(TestCompanyId)).ReturnsAsync(new Company { Id = TestCompanyId, SubscriptionTier = "Enterprise" });
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId)).ReturnsAsync(new List<Location>());
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationCreateRequest { Name = "" });
+
+        var result = await _functions.CreateLocation(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task CreateLocation_NoCompanyIdOnRequest_Returns401Unauthorized()
+    {
+        var req = TestHelpers.CreateHttpRequestData(TestHelpers.CreateMockFunctionContext(), new LocationCreateRequest { Name = "Downtown" });
+
+        var result = await _functions.CreateLocation(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task CreateLocation_RepositoryThrows_Returns500InternalServerError()
+    {
+        _companyRepoMock.Setup(r => r.GetByIdAsync(TestCompanyId)).ThrowsAsync(new Exception("db down"));
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationCreateRequest { Name = "Downtown" });
+
+        var result = await _functions.CreateLocation(req);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region UpdateLocation Tests
+
+    [Fact]
+    public async Task UpdateLocation_ValidRequest_Returns200OK()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId, Name = "Old" });
+        _locationRepoMock.Setup(r => r.UpdateAsync(It.IsAny<Location>())).ReturnsAsync(true);
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationUpdateRequest { Name = "New Name" });
+
+        var result = await _functions.UpdateLocation(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await TestHelpers.ReadResponseBody(result);
+        body.Should().Contain("New Name");
+    }
+
+    [Fact]
+    public async Task UpdateLocation_NotFound_Returns404NotFound()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync((Location?)null);
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationUpdateRequest { Name = "New Name" });
+
+        var result = await _functions.UpdateLocation(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task UpdateLocation_MissingName_Returns400BadRequest()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId, Name = "Old" });
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationUpdateRequest { Name = "" });
+
+        var result = await _functions.UpdateLocation(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task UpdateLocation_RepositoryThrows_Returns500InternalServerError()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ThrowsAsync(new Exception("db down"));
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext(), new LocationUpdateRequest { Name = "New Name" });
+
+        var result = await _functions.UpdateLocation(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region GetLocationDeletionInfo Tests
+
+    [Fact]
+    public async Task GetLocationDeletionInfo_HasInventory_ReturnsInfoWithCount()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId, Name = "Main" });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(5);
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId))
+            .ReturnsAsync(new List<Location> { new() { Id = 1, CompanyId = TestCompanyId }, new() { Id = 2, CompanyId = TestCompanyId, Name = "Other" } });
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.GetLocationDeletionInfo(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await TestHelpers.ReadResponseBody(result);
+        body.Should().Contain("\"hasInventory\":true").And.Contain("\"inventoryCount\":5");
+    }
+
+    [Fact]
+    public async Task GetLocationDeletionInfo_NotFound_Returns404NotFound()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync((Location?)null);
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.GetLocationDeletionInfo(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetLocationDeletionInfo_RepositoryThrows_Returns500InternalServerError()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ThrowsAsync(new Exception("db down"));
+        var req = TestHelpers.CreateHttpRequestData(CreateAuthenticatedContext());
+
+        var result = await _functions.GetLocationDeletionInfo(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region DeleteLocation Tests
+
+    private static HttpRequestData DeleteLocationRequest(string queryString = "") =>
+        TestHelpers.CreateHttpRequestDataWithRawBody("", null, "company/locations/1" + queryString, CreateAuthenticatedContext());
+
+    [Fact]
+    public async Task DeleteLocation_NoInventory_Returns200OK()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(0);
+        _locationRepoMock.Setup(r => r.DeleteAsync(1, TestCompanyId)).ReturnsAsync(true);
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest(), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_NotFound_Returns404NotFound()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync((Location?)null);
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest(), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_HasInventoryNoAction_Returns400BadRequest()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(3);
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest(), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _locationRepoMock.Verify(r => r.DeleteAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_HasInventoryDeleteInventoryAction_DeletesInventoryThenLocation()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(3);
+        _locationRepoMock.Setup(r => r.DeleteAsync(1, TestCompanyId)).ReturnsAsync(true);
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest("?action=delete_inventory"), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        _inventoryRepoMock.Verify(r => r.DeleteByLocationIdAsync(1, TestCompanyId), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_HasInventoryReassignToValidTarget_ReassignsThenDeletes()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(3);
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId))
+            .ReturnsAsync(new List<Location> { new() { Id = 1, CompanyId = TestCompanyId }, new() { Id = 2, CompanyId = TestCompanyId } });
+        _locationRepoMock.Setup(r => r.DeleteAsync(1, TestCompanyId)).ReturnsAsync(true);
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest("?action=reassign&targetLocationId=2"), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        _inventoryRepoMock.Verify(r => r.ReassignToLocationAsync(1, 2, TestCompanyId), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_HasInventoryReassignToInvalidTarget_Returns400BadRequest()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(3);
+        _locationRepoMock.Setup(r => r.GetByCompanyIdAsync(TestCompanyId))
+            .ReturnsAsync(new List<Location> { new() { Id = 1, CompanyId = TestCompanyId } });
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest("?action=reassign&targetLocationId=999"), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _locationRepoMock.Verify(r => r.DeleteAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_RepositoryDeleteReturnsFalse_Returns404NotFound()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ReturnsAsync(new Location { Id = 1, CompanyId = TestCompanyId });
+        _inventoryRepoMock.Setup(r => r.GetCountByLocationIdAsync(1, TestCompanyId)).ReturnsAsync(0);
+        _locationRepoMock.Setup(r => r.DeleteAsync(1, TestCompanyId)).ReturnsAsync(false);
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest(), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task DeleteLocation_RepositoryThrows_Returns500InternalServerError()
+    {
+        _locationRepoMock.Setup(r => r.GetByIdAsync(1, TestCompanyId)).ThrowsAsync(new Exception("db down"));
+
+        var result = await _functions.DeleteLocation(DeleteLocationRequest(), 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
 }
 
 /// <summary>
