@@ -102,6 +102,7 @@ var host = new HostBuilder()
         services.AddScoped<Stripe.SubscriptionItemService>();
         services.AddScoped<Stripe.ProductService>();
         services.AddScoped<Stripe.CustomerService>();
+        services.AddScoped<Stripe.PaymentMethodService>();
     })
     .Build();
 

@@ -75,6 +75,65 @@ public class EmailServiceSendTests
     }
 
     [Fact]
+    public async Task SendPasswordResetEmailAsync_ClientSendsSuccessfully_ReturnsSuccess()
+    {
+        var clientMock = new Mock<EmailClient>();
+        clientMock.Setup(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SucceededOperation().Object);
+        var service = NewService(clientMock.Object);
+
+        var result = await service.SendPasswordResetEmailAsync("test@example.test", "reset-token");
+
+        result.Success.Should().BeTrue();
+        clientMock.Verify(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SendUserInviteEmailAsync_ClientSendsSuccessfully_ReturnsSuccess()
+    {
+        var clientMock = new Mock<EmailClient>();
+        clientMock.Setup(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SucceededOperation().Object);
+        var service = NewService(clientMock.Object);
+
+        var result = await service.SendUserInviteEmailAsync("test@example.test", "invite-token", "Acme Co", "Jordan");
+
+        result.Success.Should().BeTrue();
+        clientMock.Verify(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SendCustomerPortalInviteEmailAsync_ClientSendsSuccessfully_ReturnsSuccess()
+    {
+        var clientMock = new Mock<EmailClient>();
+        clientMock.Setup(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SucceededOperation().Object);
+        var service = NewService(clientMock.Object);
+
+        var result = await service.SendCustomerPortalInviteEmailAsync("test@example.test", "invite-token", "Acme Co", "Jordan");
+
+        result.Success.Should().BeTrue();
+        clientMock.Verify(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(3)]
+    [InlineData(1)]
+    public async Task SendTrialExpirationEmailAsync_ClientSendsSuccessfully_ReturnsSuccess(int daysRemaining)
+    {
+        var clientMock = new Mock<EmailClient>();
+        clientMock.Setup(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SucceededOperation().Object);
+        var service = NewService(clientMock.Object);
+
+        var result = await service.SendTrialExpirationEmailAsync("test@example.test", daysRemaining);
+
+        result.Success.Should().BeTrue();
+        clientMock.Verify(c => c.SendAsync(It.IsAny<WaitUntil>(), It.IsAny<EmailMessage>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task SendVerificationEmailAsync_NonRetryableFailure_ReturnsFailureAfterOneAttempt()
     {
         var clientMock = new Mock<EmailClient>();

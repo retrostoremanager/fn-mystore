@@ -1131,4 +1131,524 @@ public class CompanyServiceTests
     }
 
     #endregion
+
+    #region GetCompanyBySlugAsync Tests
+
+    [Fact]
+    public async Task GetCompanyBySlugAsync_BlankSlug_ReturnsError()
+    {
+        var result = await _service.GetCompanyBySlugAsync("  ");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Company slug is required.");
+    }
+
+    [Theory]
+    [InlineData("login")]
+    [InlineData("Dashboard")]
+    [InlineData("api")]
+    public async Task GetCompanyBySlugAsync_ReservedSlug_ReturnsNotFound(string slug)
+    {
+        var result = await _service.GetCompanyBySlugAsync(slug);
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Company not found.");
+        _repositoryMock.Verify(r => r.GetBySlugAsync(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetCompanyBySlugAsync_NotFound_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme")).ReturnsAsync((Company?)null);
+
+        var result = await _service.GetCompanyBySlugAsync("acme");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Company not found.");
+    }
+
+    [Fact]
+    public async Task GetCompanyBySlugAsync_Found_ReturnsCompanyInfo()
+    {
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 5, CompanyName = "Acme", Slug = "acme" });
+
+        var result = await _service.GetCompanyBySlugAsync("ACME");
+
+        result.Success.Should().BeTrue();
+        result.Data!.Id.Should().Be(5);
+        result.Data.CompanyName.Should().Be("Acme");
+        result.Data.Slug.Should().Be("acme");
+    }
+
+    [Fact]
+    public async Task GetCompanyBySlugAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme")).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.GetCompanyBySlugAsync("acme");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("error occurred");
+    }
+
+    #endregion
+
+    #region LoginAsync Tests
+
+    private void SetUpJwtSecret() =>
+        _configurationMock.Setup(c => c["JwtAuthentication__SecretKey"]).Returns("test-secret-key-at-least-32-characters-long");
+
+    [Theory]
+    [InlineData("", "pw", "slug")]
+    [InlineData("e@test.com", "", "slug")]
+    public async Task LoginAsync_MissingEmailOrPassword_ReturnsError(string email, string password, string slug)
+    {
+        var result = await _service.LoginAsync(new LoginRequest { Email = email, Password = password, Slug = slug });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Email and password are required.");
+    }
+
+    [Fact]
+    public async Task LoginAsync_MissingSlug_ReturnsError()
+    {
+        var result = await _service.LoginAsync(new LoginRequest { Email = "e@test.com", Password = "pw", Slug = "" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Company slug is required");
+    }
+
+    [Fact]
+    public async Task LoginAsync_CompanyNotFoundForSlug_ReturnsGenericError()
+    {
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme")).ReturnsAsync((Company?)null);
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "e@test.com", Password = "pw", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid email or password.");
+    }
+
+    [Fact]
+    public async Task LoginAsync_OwnerEmailButNoPasswordHash_ReturnsLegacyAccountError()
+    {
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = null });
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "owner@acme.com", Password = "pw", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("created before password sign-in was enabled");
+    }
+
+    [Fact]
+    public async Task LoginAsync_OwnerWrongPassword_ReturnsInvalidCredentials()
+    {
+        var hash = BCrypt.Net.BCrypt.HashPassword("CorrectPass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = hash, Status = "Active" });
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "owner@acme.com", Password = "WrongPass", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid email or password.");
+    }
+
+    [Fact]
+    public async Task LoginAsync_OwnerNotActive_ReturnsVerifyEmailError()
+    {
+        var hash = BCrypt.Net.BCrypt.HashPassword("CorrectPass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = hash, Status = "Pending" });
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "owner@acme.com", Password = "CorrectPass123", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("verify your email");
+    }
+
+    [Fact]
+    public async Task LoginAsync_OwnerValidCredentials_ReturnsTokenAndSuccess()
+    {
+        SetUpJwtSecret();
+        var hash = BCrypt.Net.BCrypt.HashPassword("CorrectPass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = hash, Status = "Active" });
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "owner@acme.com", Password = "CorrectPass123", Slug = "acme" });
+
+        result.Success.Should().BeTrue();
+        result.Data!.Token.Should().NotBeNullOrEmpty();
+        result.Data.CompanyId.Should().Be(1);
+        result.Data.Email.Should().Be("owner@acme.com");
+    }
+
+    [Fact]
+    public async Task LoginAsync_EmployeeValidCredentials_ReturnsTokenAndSuccess()
+    {
+        SetUpJwtSecret();
+        var ownerHash = BCrypt.Net.BCrypt.HashPassword("OwnerPass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        var employeeHash = BCrypt.Net.BCrypt.HashPassword("EmployeePass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = ownerHash, Status = "Active" });
+        _userRepositoryMock.Setup(u => u.GetByEmailWithPasswordAsync("employee@acme.com", 1, default))
+            .ReturnsAsync(new User { Email = "employee@acme.com", PasswordHash = employeeHash });
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "employee@acme.com", Password = "EmployeePass123", Slug = "acme" });
+
+        result.Success.Should().BeTrue();
+        result.Data!.Email.Should().Be("employee@acme.com");
+        result.Data.CompanyId.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task LoginAsync_EmployeeWrongPassword_ReturnsInvalidCredentials()
+    {
+        var ownerHash = BCrypt.Net.BCrypt.HashPassword("OwnerPass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        var employeeHash = BCrypt.Net.BCrypt.HashPassword("EmployeePass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = ownerHash, Status = "Active" });
+        _userRepositoryMock.Setup(u => u.GetByEmailWithPasswordAsync("employee@acme.com", 1, default))
+            .ReturnsAsync(new User { Email = "employee@acme.com", PasswordHash = employeeHash });
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "employee@acme.com", Password = "WrongPass", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid email or password.");
+    }
+
+    [Fact]
+    public async Task LoginAsync_NoMatchingUserAtAll_ReturnsInvalidCredentials()
+    {
+        var ownerHash = BCrypt.Net.BCrypt.HashPassword("OwnerPass123", BCrypt.Net.BCrypt.GenerateSalt(4));
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme"))
+            .ReturnsAsync(new Company { Id = 1, Email = "owner@acme.com", PasswordHash = ownerHash, Status = "Active" });
+        _userRepositoryMock.Setup(u => u.GetByEmailWithPasswordAsync("nobody@acme.com", 1, default))
+            .ReturnsAsync((User?)null);
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "nobody@acme.com", Password = "pw", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid email or password.");
+    }
+
+    [Fact]
+    public async Task LoginAsync_RepositoryThrows_ReturnsGenericError()
+    {
+        _repositoryMock.Setup(r => r.GetBySlugAsync("acme")).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.LoginAsync(new LoginRequest { Email = "e@test.com", Password = "pw", Slug = "acme" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("error occurred during sign-in");
+    }
+
+    #endregion
+
+    #region VerifyEmailAsync Tests
+
+    [Fact]
+    public async Task VerifyEmailAsync_BlankToken_ReturnsError()
+    {
+        var result = await _service.VerifyEmailAsync("  ");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("token is missing");
+    }
+
+    [Fact]
+    public async Task VerifyEmailAsync_TokenNotFound_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByVerificationTokenAsync("bad-token")).ReturnsAsync((Company?)null);
+
+        var result = await _service.VerifyEmailAsync("bad-token");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Invalid verification link");
+    }
+
+    [Fact]
+    public async Task VerifyEmailAsync_AlreadyActive_ReturnsSuccessWithoutUpdating()
+    {
+        _repositoryMock.Setup(r => r.GetByVerificationTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", Status = "Active" });
+
+        var result = await _service.VerifyEmailAsync("tok");
+
+        result.Success.Should().BeTrue();
+        result.Data!.Message.Should().Contain("already verified");
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyEmailAsync_ExpiredToken_ReturnsErrorWithEmailInData()
+    {
+        _repositoryMock.Setup(r => r.GetByVerificationTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", Status = "Pending", VerificationTokenExpires = DateTime.UtcNow.AddHours(-1) });
+
+        var result = await _service.VerifyEmailAsync("tok");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("expired");
+        result.Data!.Email.Should().Be("a@test.com");
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifyEmailAsync_UpdateFails_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByVerificationTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", Status = "Pending", VerificationTokenExpires = DateTime.UtcNow.AddHours(1) });
+        _repositoryMock.Setup(r => r.UpdateAsync(1, It.IsAny<Company>())).ReturnsAsync((Company?)null);
+
+        var result = await _service.VerifyEmailAsync("tok");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("error occurred while verifying");
+    }
+
+    [Fact]
+    public async Task VerifyEmailAsync_Valid_ActivatesAccountAndClearsToken()
+    {
+        Company? updated = null;
+        _repositoryMock.Setup(r => r.GetByVerificationTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", Status = "Pending", VerificationToken = "tok", VerificationTokenExpires = DateTime.UtcNow.AddHours(1) });
+        _repositoryMock.Setup(r => r.UpdateAsync(1, It.IsAny<Company>()))
+            .Callback<int, Company>((_, c) => updated = c)
+            .ReturnsAsync((int _, Company c) => c);
+
+        var result = await _service.VerifyEmailAsync("tok");
+
+        result.Success.Should().BeTrue();
+        result.Data!.Status.Should().Be("Active");
+        updated!.Status.Should().Be("Active");
+        updated.VerificationToken.Should().BeNull();
+        updated.VerificationTokenExpires.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task VerifyEmailAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByVerificationTokenAsync("tok")).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.VerifyEmailAsync("tok");
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("unexpected error");
+    }
+
+    #endregion
+
+    #region ForgotPasswordAsync Tests
+
+    [Fact]
+    public async Task ForgotPasswordAsync_EmptyEmail_ReturnsError()
+    {
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = "" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("required");
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_InvalidEmailFormat_ReturnsError()
+    {
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = "not-an-email" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("valid email");
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_NonExistentEmail_ReturnsSuccessForSecurity()
+    {
+        _repositoryMock.Setup(r => r.GetByEmailAsync("nobody@test.com")).ReturnsAsync((Company?)null);
+
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = "nobody@test.com" });
+
+        result.Success.Should().BeTrue();
+        result.Message.Should().Contain("If an account exists");
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_AccountHasNoPasswordHash_ReturnsSuccessForSecurity()
+    {
+        _repositoryMock.Setup(r => r.GetByEmailAsync("legacy@test.com"))
+            .ReturnsAsync(new Company { Id = 1, Email = "legacy@test.com", PasswordHash = null });
+
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = "legacy@test.com" });
+
+        result.Success.Should().BeTrue();
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_RateLimitExceeded_ReturnsError()
+    {
+        var email = "ratelimited-fp@test.com";
+        _repositoryMock.Setup(r => r.GetByEmailAsync(email))
+            .ReturnsAsync(new Company { Id = 1, Email = email, PasswordHash = "hash" });
+        _repositoryMock.Setup(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>())).ReturnsAsync((int _, Company c) => c);
+
+        for (int i = 0; i < 3; i++)
+        {
+            var ok = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = email });
+            ok.Success.Should().BeTrue();
+        }
+        var blocked = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = email });
+
+        blocked.Success.Should().BeFalse();
+        blocked.Message.Should().Contain("Too many");
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_UpdateFails_ReturnsError()
+    {
+        var email = "updatefail-fp@test.com";
+        _repositoryMock.Setup(r => r.GetByEmailAsync(email))
+            .ReturnsAsync(new Company { Id = 1, Email = email, PasswordHash = "hash" });
+        _repositoryMock.Setup(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>())).ReturnsAsync((Company?)null);
+
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = email });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("error occurred");
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_Valid_SendsResetEmailAndReturnsSuccess()
+    {
+        var email = "validfp@test.com";
+        Company? updated = null;
+        _repositoryMock.Setup(r => r.GetByEmailAsync(email))
+            .ReturnsAsync(new Company { Id = 1, Email = email, PasswordHash = "hash" });
+        _repositoryMock.Setup(r => r.UpdateAsync(It.IsAny<int>(), It.IsAny<Company>()))
+            .Callback<int, Company>((_, c) => updated = c)
+            .ReturnsAsync((int _, Company c) => c);
+        _emailServiceMock.Setup(e => e.SendPasswordResetEmailAsync(email, It.IsAny<string>()))
+            .ReturnsAsync(new EmailSendResult { Success = true });
+
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = email });
+
+        result.Success.Should().BeTrue();
+        updated!.PasswordResetToken.Should().NotBeNullOrEmpty();
+        await Task.Delay(200);
+        _emailServiceMock.Verify(e => e.SendPasswordResetEmailAsync(email, It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByEmailAsync(It.IsAny<string>())).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.ForgotPasswordAsync(new ForgotPasswordRequest { Email = "a@test.com" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("error occurred");
+    }
+
+    #endregion
+
+    #region ResetPasswordAsync Tests
+
+    [Fact]
+    public async Task ResetPasswordAsync_BlankToken_ReturnsError()
+    {
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("token is missing");
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_WeakPassword_ReturnsValidationError()
+    {
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "tok", NewPassword = "weak" });
+
+        result.Success.Should().BeFalse();
+        result.FieldErrors.Should().ContainKey("newPassword");
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_TokenNotFound_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByPasswordResetTokenAsync("bad")).ReturnsAsync((Company?)null);
+
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "bad", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("Invalid or expired");
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_ExpiredToken_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByPasswordResetTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", PasswordResetTokenExpires = DateTime.UtcNow.AddHours(-1) });
+
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("expired");
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_NoExpiryStoredAtAll_TreatedAsExpired()
+    {
+        _repositoryMock.Setup(r => r.GetByPasswordResetTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", PasswordResetTokenExpires = null });
+
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("expired");
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_UpdateFails_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByPasswordResetTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", PasswordResetTokenExpires = DateTime.UtcNow.AddHours(1) });
+        _repositoryMock.Setup(r => r.UpdateAsync(1, It.IsAny<Company>())).ReturnsAsync((Company?)null);
+
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("error occurred");
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_Valid_UpdatesPasswordAndClearsToken()
+    {
+        Company? updated = null;
+        _repositoryMock.Setup(r => r.GetByPasswordResetTokenAsync("tok"))
+            .ReturnsAsync(new Company { Id = 1, Email = "a@test.com", PasswordResetToken = "tok", PasswordResetTokenExpires = DateTime.UtcNow.AddHours(1) });
+        _repositoryMock.Setup(r => r.UpdateAsync(1, It.IsAny<Company>()))
+            .Callback<int, Company>((_, c) => updated = c)
+            .ReturnsAsync((int _, Company c) => c);
+
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeTrue();
+        updated!.PasswordResetToken.Should().BeNull();
+        updated.PasswordResetTokenExpires.Should().BeNull();
+        updated.PasswordHash.Should().NotBeNullOrEmpty();
+        BCrypt.Net.BCrypt.Verify("ValidPass123", updated.PasswordHash).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_RepositoryThrows_ReturnsError()
+    {
+        _repositoryMock.Setup(r => r.GetByPasswordResetTokenAsync(It.IsAny<string>())).ThrowsAsync(new Exception("db down"));
+
+        var result = await _service.ResetPasswordAsync(new ResetPasswordRequest { Token = "tok", NewPassword = "ValidPass123" });
+
+        result.Success.Should().BeFalse();
+        result.Message.Should().Contain("unexpected error");
+    }
+
+    #endregion
 }
