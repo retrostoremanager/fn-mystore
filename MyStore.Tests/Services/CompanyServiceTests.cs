@@ -64,7 +64,7 @@ public class CompanyServiceTests
     /// `Task.Delay(200)` here was flaky under CI load -- Moq had recorded the invocation by the
     /// time the failure message was built, just not by the time Verify ran a moment earlier.
     /// </summary>
-    private async Task WaitForEmailServiceInvocationAsync(int timeoutMs = 2000)
+    private async Task WaitForEmailServiceInvocationAsync(int timeoutMs = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (_emailServiceMock.Invocations.Count == 0 && DateTime.UtcNow < deadline)
