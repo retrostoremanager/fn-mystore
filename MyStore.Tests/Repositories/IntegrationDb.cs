@@ -70,14 +70,20 @@ internal static class IntegrationDb
               RETURNING id",
             new { companyId, name = $"loc-{System.Guid.NewGuid():N}" });
 
-    /// <summary>Insert a game_encyclopedia row and return its id (string PK).</summary>
-    public static async Task<string> SeedGameAsync(NpgsqlConnection conn)
+    /// <summary>
+    /// Insert a game_encyclopedia row and return its id (string PK). Pass <paramref name="releaseDate"/>
+    /// to reproduce the Npgsql 6+ behavior of mapping a non-null `date` column to System.DateOnly --
+    /// Dapper can't auto-convert that into a DateTime?-typed row property without an explicit SQL cast
+    /// (see InventoryRepository's release_date::timestamp casts), and a null release_date here never
+    /// exercises that path.
+    /// </summary>
+    public static async Task<string> SeedGameAsync(NpgsqlConnection conn, DateTime? releaseDate = null)
     {
         var id = $"game-{System.Guid.NewGuid():N}";
         await conn.ExecuteAsync(
-            @"INSERT INTO game_encyclopedia (id, title, console, genre)
-              VALUES (@id, @title, 'Test Console', 'Test Genre')",
-            new { id, title = $"Test Game {id}" });
+            @"INSERT INTO game_encyclopedia (id, title, console, genre, release_date)
+              VALUES (@id, @title, 'Test Console', 'Test Genre', @releaseDate)",
+            new { id, title = $"Test Game {id}", releaseDate });
         return id;
     }
 

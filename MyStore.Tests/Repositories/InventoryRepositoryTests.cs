@@ -133,6 +133,36 @@ public class InventoryRepositoryTests
         (await repo.GetByIdAsync(created.Id, companyId)).Should().BeNull();
     }
 
+    // Regression: Npgsql maps a non-null Postgres `date` column to System.DateOnly, which Dapper
+    // can't auto-convert into InventoryItemRow.GameReleaseDate (DateTime?) without an explicit SQL
+    // cast. GameRepository already cast release_date::timestamp; InventoryRepository's four queries
+    // didn't, so GetAllAsync/GetByIdAsync/SearchAsync/FindByCompanyGameConditionAsync threw
+    // "Error parsing column ... DateOnly" for any item linked to a game with a release date --
+    // i.e. nearly every real game. A null release_date (the prior SeedGameAsync default) never
+    // exercised this, which is exactly why no test had caught it.
+    [IntegrationFact]
+    public async Task GetAllAsync_GameHasReleaseDate_MapsWithoutThrowing()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var companyId = await IntegrationDb.SeedCompanyAsync(conn);
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var gameId = await IntegrationDb.SeedGameAsync(conn, releaseDate: new DateTime(1995, 3, 11));
+
+        var repo = new InventoryRepository();
+        var created = await repo.CreateAsync(NewItem(companyId, locationId, gameId));
+
+        var all = await repo.GetAllAsync(companyId);
+        var fetched = await repo.GetByIdAsync(created.Id, companyId);
+        var found = await repo.FindByCompanyGameConditionAsync(companyId, gameId, "Good");
+        var searched = await repo.SearchAsync("Test Game", companyId);
+
+        all.Should().ContainSingle(i => i.Id == created.Id).Subject.Game!.ReleaseDate.Should().Be(new DateTime(1995, 3, 11));
+        fetched!.Game!.ReleaseDate.Should().Be(new DateTime(1995, 3, 11));
+        found!.Game!.ReleaseDate.Should().Be(new DateTime(1995, 3, 11));
+        searched.Should().ContainSingle(i => i.Id == created.Id).Subject.Game!.ReleaseDate.Should().Be(new DateTime(1995, 3, 11));
+    }
+
     [IntegrationFact]
     public async Task FindByCompanyGameConditionAsync_MatchingRow_ReturnsItem()
     {

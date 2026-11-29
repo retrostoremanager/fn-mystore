@@ -27,7 +27,7 @@ public class InventoryRepository : IInventoryRepository
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
                      COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
@@ -48,7 +48,7 @@ public class InventoryRepository : IInventoryRepository
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
                      COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
@@ -66,7 +66,7 @@ public class InventoryRepository : IInventoryRepository
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
                      COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
@@ -152,7 +152,7 @@ public class InventoryRepository : IInventoryRepository
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
                      COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
