@@ -2386,4 +2386,114 @@ public class BillingFunctionsTests
     }
 
     #endregion
+
+    #region SetDefaultPaymentMethod Tests
+
+    [Fact]
+    public async Task SetDefaultPaymentMethod_Success_Returns200OK()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.SetDefaultPaymentMethodAsync(companyId, 7))
+            .ReturnsAsync(ApiResponse<StorePaymentMethodResponse>.SuccessResponse(new StorePaymentMethodResponse { Id = 7, IsDefault = true }, "ok"));
+
+        var result = await _functions.SetDefaultPaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task SetDefaultPaymentMethod_ServiceFails_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.SetDefaultPaymentMethodAsync(companyId, 7))
+            .ReturnsAsync(ApiResponse<StorePaymentMethodResponse>.ErrorResponse("Payment method not found."));
+
+        var result = await _functions.SetDefaultPaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task SetDefaultPaymentMethod_NoCompanyId_Returns401Unauthorized()
+    {
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", new Dictionary<string, string>());
+
+        var result = await _functions.SetDefaultPaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task SetDefaultPaymentMethod_ServiceThrows_Returns500InternalServerError()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.SetDefaultPaymentMethodAsync(companyId, 7)).ThrowsAsync(new Exception("boom"));
+
+        var result = await _functions.SetDefaultPaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
+
+    #region DeletePaymentMethod Tests
+
+    [Fact]
+    public async Task DeletePaymentMethod_Success_Returns200OK()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.DeletePaymentMethodAsync(companyId, 7))
+            .ReturnsAsync(ApiResponse<object>.SuccessResponse(new { }, "removed"));
+
+        var result = await _functions.DeletePaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task DeletePaymentMethod_ServiceFails_Returns400BadRequest()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.DeletePaymentMethodAsync(companyId, 7))
+            .ReturnsAsync(ApiResponse<object>.ErrorResponse("Cannot delete your last payment method."));
+
+        var result = await _functions.DeletePaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task DeletePaymentMethod_NoCompanyId_Returns401Unauthorized()
+    {
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", new Dictionary<string, string>());
+
+        var result = await _functions.DeletePaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task DeletePaymentMethod_ServiceThrows_Returns500InternalServerError()
+    {
+        var companyId = 5;
+        var headers = new Dictionary<string, string> { { "X-Company-Id", companyId.ToString() } };
+        var request = TestHelpers.CreateHttpRequestDataWithRawBody("", headers, context: TestHelpers.CreateMockFunctionContextWithJwt(companyId));
+        _paymentServiceMock.Setup(s => s.DeletePaymentMethodAsync(companyId, 7)).ThrowsAsync(new Exception("boom"));
+
+        var result = await _functions.DeletePaymentMethod(request, 7);
+
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    #endregion
 }

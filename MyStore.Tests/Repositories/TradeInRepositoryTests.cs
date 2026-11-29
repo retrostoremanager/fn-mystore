@@ -384,4 +384,86 @@ public class TradeInRepositoryTests
         ((decimal)row.sell_price).Should().Be(0m);
         ((decimal)row.buy_price).Should().Be(15m);
     }
+
+    // CompleteAsync's overload that links trade_in_items to already-existing inventory_item rows
+    // (as opposed to CompleteWithInventoryUpsertAsync, which creates/updates game_inventory rows
+    // itself) -- used when the caller has already resolved the inventory item to link.
+    [IntegrationFact]
+    public async Task CompleteAsync_WithAcceptedItemLinks_LinksItemsAndCompletesTradeIn()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var (companyId, userId) = await SeedTenantAsync();
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var inventoryItemId = await IntegrationDb.SeedInventoryItemAsync(conn, companyId, locationId);
+
+        var repo = new TradeInRepository();
+        var tradeIn = await repo.CreateAsync(NewTradeIn(companyId, userId));
+        var item = await repo.AddItemAsync(NewItem(tradeIn.Id, accepted: 10m));
+        var completedAt = DateTime.UtcNow;
+
+        var result = await repo.CompleteAsync(tradeIn.Id, companyId, "cash", completedAt,
+            new[] { (item.Id, inventoryItemId) });
+
+        result.Should().NotBeNull();
+        result!.Status.Should().Be("completed");
+        result.PaymentType.Should().Be("cash");
+        result.TotalAcceptedValue.Should().Be(10m);
+
+        var linkedInventoryItemId = await conn.ExecuteScalarAsync<int?>(
+            "SELECT inventory_item_id FROM trade_in_item WHERE id = @id", new { id = item.Id });
+        linkedInventoryItemId.Should().Be(inventoryItemId);
+    }
+
+    [IntegrationFact]
+    public async Task CompleteAsync_WithAcceptedItemLinks_TradeInNotFound_ReturnsNull()
+    {
+        IntegrationDb.UseForRepositories();
+        var repo = new TradeInRepository();
+        var (companyId, _) = await SeedTenantAsync();
+
+        var result = await repo.CompleteAsync(999999, companyId, "cash", DateTime.UtcNow,
+            Array.Empty<(int, int)>());
+
+        result.Should().BeNull();
+    }
+
+    [IntegrationFact]
+    public async Task CompleteAsync_WithAcceptedItemLinks_LinkReferencesItemFromAnotherTradeIn_RollsBackAndReturnsNull()
+    {
+        IntegrationDb.UseForRepositories();
+        await using var conn = await IntegrationDb.OpenAsync();
+        var (companyId, userId) = await SeedTenantAsync();
+        var locationId = await IntegrationDb.SeedLocationAsync(conn, companyId);
+        var inventoryItemId = await IntegrationDb.SeedInventoryItemAsync(conn, companyId, locationId);
+
+        var repo = new TradeInRepository();
+        var tradeIn = await repo.CreateAsync(NewTradeIn(companyId, userId));
+        var otherTradeIn = await repo.CreateAsync(NewTradeIn(companyId, userId));
+        var itemFromOtherTradeIn = await repo.AddItemAsync(NewItem(otherTradeIn.Id, accepted: 10m));
+
+        // itemFromOtherTradeIn.Id does not belong to tradeIn.Id, so the link UPDATE matches 0 rows.
+        var result = await repo.CompleteAsync(tradeIn.Id, companyId, "cash", DateTime.UtcNow,
+            new[] { (itemFromOtherTradeIn.Id, inventoryItemId) });
+
+        result.Should().BeNull();
+        var reread = await repo.GetByIdAsync(tradeIn.Id, companyId);
+        reread!.Status.Should().Be("draft");
+    }
+
+    [IntegrationFact]
+    public async Task CompleteAsync_WithAcceptedItemLinks_TradeInAlreadyCompleted_RollsBackAndReturnsNull()
+    {
+        IntegrationDb.UseForRepositories();
+        var (companyId, userId) = await SeedTenantAsync();
+
+        var repo = new TradeInRepository();
+        var tradeIn = await repo.CreateAsync(NewTradeIn(companyId, userId));
+        (await repo.CompleteAsync(tradeIn.Id, companyId, "cash", DateTime.UtcNow)).Should().NotBeNull();
+
+        var result = await repo.CompleteAsync(tradeIn.Id, companyId, "store_credit", DateTime.UtcNow,
+            Array.Empty<(int, int)>());
+
+        result.Should().BeNull();
+    }
 }

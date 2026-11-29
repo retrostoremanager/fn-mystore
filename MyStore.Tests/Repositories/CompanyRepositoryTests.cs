@@ -148,4 +148,70 @@ public class CompanyRepositoryTests
 
         (await repo.UpdateAsync(999999, ghost)).Should().BeNull();
     }
+
+    [IntegrationFact]
+    public async Task UpdateProfileAsync_ValidRequest_PersistsFields()
+    {
+        IntegrationDb.UseForRepositories();
+        var repo = new CompanyRepository();
+        var created = await repo.CreateAsync(NewCompany($"profile-{Guid.NewGuid():N}@example.test"));
+
+        await repo.UpdateProfileAsync(created.Id, new CompanyProfileUpdateRequest
+        {
+            CompanyName = "Acme Games",
+            CompanyAddress = "123 Main St",
+            CompanyCity = "Springfield",
+            CompanyState = "IL",
+            CompanyZipCode = "62701",
+            CompanyPhone = "555-1234",
+            Locale = "en-US",
+            LogoUrl = "https://example.test/logo.png"
+        });
+
+        var profile = await repo.GetProfileAsync(created.Id);
+        profile.Should().NotBeNull();
+        profile!.CompanyName.Should().Be("Acme Games");
+        profile.CompanyAddress.Should().Be("123 Main St");
+        profile.CompanyCity.Should().Be("Springfield");
+        profile.LogoUrl.Should().Be("https://example.test/logo.png");
+    }
+
+    [IntegrationFact]
+    public async Task GetProfileAsync_NonExistentCompany_ReturnsNull()
+    {
+        IntegrationDb.UseForRepositories();
+        var repo = new CompanyRepository();
+
+        (await repo.GetProfileAsync(999999)).Should().BeNull();
+    }
+
+    [IntegrationFact]
+    public async Task UpdateTaxSettingsAsync_ValidRequest_PersistsFields()
+    {
+        IntegrationDb.UseForRepositories();
+        var repo = new CompanyRepository();
+        var created = await repo.CreateAsync(NewCompany($"tax-{Guid.NewGuid():N}@example.test"));
+
+        await repo.UpdateTaxSettingsAsync(created.Id, new TaxSettingsRequest
+        {
+            TaxEnabled = true,
+            TaxRate = 0.0825m,
+            TaxLabel = "Sales Tax"
+        });
+
+        var taxSettings = await repo.GetTaxSettingsAsync(created.Id);
+        taxSettings.Should().NotBeNull();
+        taxSettings!.TaxEnabled.Should().BeTrue();
+        taxSettings.TaxRate.Should().Be(0.0825m);
+        taxSettings.TaxLabel.Should().Be("Sales Tax");
+    }
+
+    [IntegrationFact]
+    public async Task GetTaxSettingsAsync_NonExistentCompany_ReturnsNull()
+    {
+        IntegrationDb.UseForRepositories();
+        var repo = new CompanyRepository();
+
+        (await repo.GetTaxSettingsAsync(999999)).Should().BeNull();
+    }
 }
