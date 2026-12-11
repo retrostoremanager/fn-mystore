@@ -173,6 +173,13 @@ public class CompanyRepository : ICompanyRepository
         return rowsDeleted > 0;
     }
 
+    public async Task<IReadOnlyList<int>> GetAllIdsAsync()
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        var ids = await connection.QueryAsync<int>("SELECT id FROM company ORDER BY id");
+        return ids.ToList();
+    }
+
     public async Task<CompanyProfile?> GetProfileAsync(int companyId)
     {
         await using var connection = new NpgsqlConnection(_connectionString);

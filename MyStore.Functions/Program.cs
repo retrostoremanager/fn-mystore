@@ -57,6 +57,10 @@ var host = new HostBuilder()
         {
             Stripe.StripeConfiguration.ApiKey = stripeSecretKey;
         }
+
+        // GameDB store-sale price job configuration (RSM-2)
+        services.Configure<StoreSalePriceOptions>(context.Configuration.GetSection(StoreSalePriceOptions.SectionName));
+        services.AddSingleton(TimeProvider.System);
         
         // Register repositories
         services.AddScoped<IGameRepository, GameRepository>();
@@ -69,6 +73,7 @@ var host = new HostBuilder()
         services.AddScoped<ILocationRepository, LocationRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IConsignmentRepository, ConsignmentRepository>();
+        services.AddScoped<IStoreSalePriceRepository, StoreSalePriceRepository>();
         
         // Register services
         services.AddScoped<IGameService, GameService>();
@@ -96,6 +101,7 @@ var host = new HostBuilder()
         services.AddScoped<IPromotionRepository, PromotionRepository>();
         services.AddScoped<IPromotionService, PromotionService>();
         services.AddScoped<IAdminService, AdminService>();
+        services.AddScoped<IStoreSalePriceService, StoreSalePriceService>();
         services.AddScoped<LogoStorageService>();
         services.AddScoped<Stripe.InvoiceService>();
         services.AddScoped<Stripe.SubscriptionService>();
