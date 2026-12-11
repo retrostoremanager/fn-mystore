@@ -12,15 +12,18 @@ namespace MyStore.Services;
 public class TrialConversionService : ITrialConversionService
 {
     private readonly ICompanyRepository _companyRepository;
+    private readonly Stripe.SubscriptionService _stripeSubscriptionService;
     private readonly StripeOptions _stripeOptions;
     private readonly ILogger<TrialConversionService> _logger;
 
     public TrialConversionService(
         ICompanyRepository companyRepository,
+        Stripe.SubscriptionService stripeSubscriptionService,
         IOptions<StripeOptions> stripeOptions,
         ILogger<TrialConversionService> logger)
     {
         _companyRepository = companyRepository;
+        _stripeSubscriptionService = stripeSubscriptionService;
         _stripeOptions = stripeOptions.Value;
         _logger = logger;
     }
@@ -55,8 +58,7 @@ public class TrialConversionService : ITrialConversionService
                     priceId = priceIdBasic;
                 }
 
-                var stripeSubscriptionService = new Stripe.SubscriptionService();
-                var subscription = await stripeSubscriptionService.CreateAsync(new SubscriptionCreateOptions
+                var subscription = await _stripeSubscriptionService.CreateAsync(new SubscriptionCreateOptions
                 {
                     Customer = company.StripeCustomerId,
                     Items = new List<SubscriptionItemOptions>

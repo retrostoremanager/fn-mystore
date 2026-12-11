@@ -25,16 +25,16 @@ public class InventoryRepository : IInventoryRepository
         await using var connection = await TenantConnection.OpenAsync(_connectionString, companyId);
         var sql = @"SELECT ii.id, ii.company_id, ii.location_id, ii.quantity, ii.sell_price, ii.buy_price,
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
-                     COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
+                     COALESCE(ii.name, g.title, '') as name, COALESCE(ii.category, g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
               LEFT JOIN game_encyclopedia g ON ii.game_id = g.id
               WHERE ii.company_id = @p_company_id
                 AND (@p_location_id IS NULL OR ii.location_id = @p_location_id)
-              ORDER BY COALESCE(g.title, '')";
+              ORDER BY COALESCE(ii.name, g.title, '')";
         var rows = await connection.QueryAsync<InventoryItemRow>(sql,
             new { p_company_id = companyId, p_location_id = locationId });
         return rows.Select(MapToInventoryItem).ToList();
@@ -46,9 +46,9 @@ public class InventoryRepository : IInventoryRepository
         var row = await connection.QueryFirstOrDefaultAsync<InventoryItemRow>(
             @"SELECT ii.id, ii.company_id, ii.location_id, ii.quantity, ii.sell_price, ii.buy_price,
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
-                     COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
+                     COALESCE(ii.name, g.title, '') as name, COALESCE(ii.category, g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
@@ -64,9 +64,9 @@ public class InventoryRepository : IInventoryRepository
         var row = await connection.QueryFirstOrDefaultAsync<InventoryItemRow>(
             @"SELECT ii.id, ii.company_id, ii.location_id, ii.quantity, ii.sell_price, ii.buy_price,
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
-                     COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
+                     COALESCE(ii.name, g.title, '') as name, COALESCE(ii.category, g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
@@ -83,14 +83,16 @@ public class InventoryRepository : IInventoryRepository
     {
         await using var connection = await TenantConnection.OpenAsync(_connectionString, item.CompanyId);
         var id = await connection.QuerySingleAsync<int>(
-            @"INSERT INTO game_inventory (company_id, location_id, quantity, sell_price, buy_price, condition, game_id, notes, added_date, last_modified_date)
-              VALUES (@p_company_id, @p_location_id, @p_quantity, @p_sell_price, @p_buy_price, @p_condition,
+            @"INSERT INTO game_inventory (company_id, location_id, name, category, quantity, sell_price, buy_price, condition, game_id, notes, added_date, last_modified_date)
+              VALUES (@p_company_id, @p_location_id, @p_name, @p_category, @p_quantity, @p_sell_price, @p_buy_price, @p_condition,
                   @p_game_id, @p_notes, NOW(), NOW())
               RETURNING id",
             new
             {
                 p_company_id = item.CompanyId,
                 p_location_id = item.LocationId,
+                p_name = string.IsNullOrEmpty(item.Name) ? (string?)null : item.Name,
+                p_category = string.IsNullOrEmpty(item.Category) ? (string?)null : item.Category,
                 p_quantity = item.Quantity,
                 p_sell_price = item.SellPrice,
                 p_buy_price = item.BuyPrice,
@@ -110,6 +112,8 @@ public class InventoryRepository : IInventoryRepository
         var rowsAffected = await connection.ExecuteAsync(
             @"UPDATE game_inventory SET
                 location_id = @p_location_id,
+                name = @p_name,
+                category = @p_category,
                 quantity = @p_quantity,
                 sell_price = @p_sell_price,
                 buy_price = @p_buy_price,
@@ -123,6 +127,8 @@ public class InventoryRepository : IInventoryRepository
                 p_id = id,
                 p_company_id = companyId,
                 p_location_id = item.LocationId,
+                p_name = string.IsNullOrEmpty(item.Name) ? (string?)null : item.Name,
+                p_category = string.IsNullOrEmpty(item.Category) ? (string?)null : item.Category,
                 p_quantity = item.Quantity,
                 p_sell_price = item.SellPrice,
                 p_buy_price = item.BuyPrice,
@@ -150,18 +156,18 @@ public class InventoryRepository : IInventoryRepository
         var rows = await connection.QueryAsync<InventoryItemRow>(
             @"SELECT ii.id, ii.company_id, ii.location_id, ii.quantity, ii.sell_price, ii.buy_price,
                      ii.condition, ii.game_id, ii.notes, ii.added_date, ii.last_modified_date,
-                     COALESCE(g.title, '') as name, COALESCE(g.genre, '') as category,
+                     COALESCE(ii.name, g.title, '') as name, COALESCE(ii.category, g.genre, '') as category,
                      l.name as location_name,
-                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date as game_release_date,
+                     g.id as game_id_val, g.title as game_title, g.console as game_console, g.release_date::timestamp as game_release_date,
                      g.publisher as game_publisher, g.genre as game_genre
               FROM game_inventory ii
               LEFT JOIN location l ON ii.location_id = l.id
               LEFT JOIN game_encyclopedia g ON ii.game_id = g.id
               WHERE ii.company_id = @p_company_id
                 AND (@p_location_id IS NULL OR ii.location_id = @p_location_id)
-                AND (LOWER(COALESCE(g.title, '')) LIKE @p_term OR LOWER(COALESCE(g.genre, '')) LIKE @p_term
+                AND (LOWER(COALESCE(ii.name, g.title, '')) LIKE @p_term OR LOWER(COALESCE(ii.category, g.genre, '')) LIKE @p_term
                      OR (g.id IS NOT NULL AND (LOWER(g.title) LIKE @p_term OR LOWER(g.console) LIKE @p_term)))
-              ORDER BY COALESCE(g.title, '')",
+              ORDER BY COALESCE(ii.name, g.title, '')",
             new { p_company_id = companyId, p_location_id = locationId, p_term = term });
         return rows.Select(MapToInventoryItem).ToList();
     }
@@ -250,7 +256,7 @@ public class InventoryRepository : IInventoryRepository
               LEFT JOIN location l ON ii.location_id = l.id
               LEFT JOIN game_encyclopedia g ON ii.game_id = g.id
               WHERE ii.company_id = @p_company_id
-                AND COALESCE(g.title, '') = @p_name
+                AND COALESCE(ii.name, g.title, '') = @p_name
                 AND ((ii.game_id IS NULL AND @p_game_id IS NULL) OR ii.game_id = @p_game_id)
               ORDER BY l.name",
             new { p_company_id = companyId, p_name = item.Name, p_game_id = item.Game?.Id });

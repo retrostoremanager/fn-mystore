@@ -13,7 +13,7 @@
         <Configuration>
           <Format>cobertura</Format>
           <Exclude>
-            [MyStore.Functions]MyStore.Functions.Program,
+            [MyStore.Functions]Program,
             [MyStore.Functions]MyStore.Functions.GeneratedFunctionMetadataProvider,
             [MyStore.Functions]MyStore.Functions.DirectFunctionExecutor,
             [MyStore.Functions]MyStore.Functions.FunctionExecutorAutoStartup,

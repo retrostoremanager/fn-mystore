@@ -803,4 +803,47 @@ public class ConsignmentFunctionsTests
     }
 
     #endregion
+
+    #region GetConsignmentPayouts Tests
+
+    [Fact]
+    public async Task GetConsignmentPayouts_Found_Returns200WithPayouts()
+    {
+        var context = TestHelpers.CreateMockFunctionContextWithJwt(CompanyId);
+        var req = TestHelpers.CreateHttpRequestData(context, null, _companyHeaders);
+        _serviceMock.Setup(s => s.GetPayoutsAsync(1, CompanyId))
+            .ReturnsAsync(ApiResponse<List<ConsignmentPayout>>.SuccessResponse(
+                new List<ConsignmentPayout> { new() { Id = 1, ConsignmentItemId = 1, Amount = 30m } }));
+
+        var result = await _functions.GetConsignmentPayouts(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GetConsignmentPayouts_ItemNotFound_Returns404NotFound()
+    {
+        var context = TestHelpers.CreateMockFunctionContextWithJwt(CompanyId);
+        var req = TestHelpers.CreateHttpRequestData(context, null, _companyHeaders);
+        _serviceMock.Setup(s => s.GetPayoutsAsync(1, CompanyId))
+            .ReturnsAsync(ApiResponse<List<ConsignmentPayout>>.ErrorResponse("Consignment item with ID 1 not found"));
+
+        var result = await _functions.GetConsignmentPayouts(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetConsignmentPayouts_NoCompanyId_Returns401Unauthorized()
+    {
+        var context = new Mock<FunctionContext>();
+        var req = TestHelpers.CreateHttpRequestData(context.Object, null);
+
+        var result = await _functions.GetConsignmentPayouts(req, 1);
+
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        _serviceMock.Verify(s => s.GetPayoutsAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
+    }
+
+    #endregion
 }
