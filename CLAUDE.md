@@ -27,6 +27,7 @@ Do not Glob or LS. Every file is listed here.
 - `Functions/PermissionFunctions.cs` — RBAC permission queries
 - `Functions/RoleFunctions.cs` — role CRUD
 - `Functions/SalesFunctions.cs` — sales transactions
+- `Functions/StoreSalePriceFunctions.cs` — timer trigger (06:00 UTC) for the store-sale price aggregation sent to GameDB (RSM-2)
 - `Functions/TrialConversionFunctions.cs` — timer trigger for trial-to-paid conversion
 - `Functions/TrialNotificationFunctions.cs` — timer trigger for trial expiry emails
 - `Functions/TrialSuspensionFunctions.cs` — timer trigger for suspending expired trials
@@ -42,11 +43,16 @@ Interfaces: `ICompanyService`, `ICustomerService`, `IEmailService`, `IGameServic
 Implementations: matching `*Service.cs` files for each interface above, plus:
 - `StripeOptions.cs` — Stripe config (SecretKey, WebhookSecret, PriceId*)
 - `StripeErrorMapper.cs` — maps Stripe exceptions to user-friendly messages
+- `IStoreSalePriceService.cs` / `StoreSalePriceService.cs` — aggregates store sale prices across companies, stores them in `store_sale_price_aggregate`, sends them to GameDB and withdraws rows that no longer qualify
+- `StoreSalePriceOptions.cs` — GameDB store-sale config (`GameDbStoreSales__BaseUrl`, `__FunctionKey`, `__MinSampleSize`, `__MinDistinctStores`, `__WindowDays`)
+
+**Cross-tenant read:** `StoreSalePriceFunctions` / `StoreSalePriceService` is the one intended cross-tenant read. It lists company ids with `ICompanyRepository.GetAllIdsAsync()` (plain connection; `company` is not a tenant table), then reads each company's sales through its own `TenantConnection` in `StoreSalePriceRepository.GetSaleSamplesAsync`. Only anonymous figures (GameDB id, bucket flags, price) leave each read; distinct stores are counted by loop index, and company ids never reach the aggregates, payload or logs. No bypass role, extra connection string or `SECURITY DEFINER` function is used.
 
 ### MyStore.Repositories/
 Interfaces: `ICompanyRepository`, `ICustomerRepository`, `IGameRepository`, `IInventoryRepository`, `ILocationRepository`, `IPaymentRepository`, `IRoleRepository`, `ISalesRepository`, `ISubscriptionRepository`, `IUserRepository`
 
 Implementations: matching `*Repository.cs` for each above. All use Dapper + NpgsqlConnection. Connection string from env `ConnectionStrings__DefaultConnection`.
+- `IStoreSalePriceRepository.cs` / `StoreSalePriceRepository.cs` — per-company sale samples (via `TenantConnection`) and `store_sale_price_aggregate` read/upsert/delete (plain connection; not a tenant table)
 
 ### Database Schema (retrostoremanager/dbproj-mystore, development branch)
 
@@ -75,11 +81,12 @@ Key migration files and the tables they define:
 - `ApiResponse.cs` — `ApiResponse<T>` wrapper with `SuccessResponse(data)` / `ErrorResponse(msg)`
 - `Company.cs` — Company, TrialStatusResponse, CompanyProfile, TrialConversionCandidate, SubscriptionStatusResponse
 - `Customer.cs`, `Game.cs`, `InventoryItem.cs`, `PaymentMethod.cs`, `Role.cs`, `Sale.cs`, `Subscription.cs`, `SubscriptionChangeModels.cs`, `User.cs`
+- `StoreSalePrice.cs` — StoreSaleSample (anonymous, no company id), StoreSalePriceAggregate, StoreSalePriceRunResult
 
 ### MyStore.Tests/
-- `Functions/` — BillingFunctionsTests, AccountFunctionsTests, TrialConversionFunctionsTests, TrialNotificationFunctionsTests
-- `Services/` — CompanyServiceTests, InventoryServiceTests, StripeErrorMapperTests, SubscriptionServiceTests, TrialConversionServiceTests
-- `Repositories/` — CompanyRepositoryTests
+- `Functions/` — BillingFunctionsTests, AccountFunctionsTests, StoreSalePriceFunctionsTests, TrialConversionFunctionsTests, TrialNotificationFunctionsTests
+- `Services/` — CompanyServiceTests, InventoryServiceTests, StoreSalePriceServiceTests, StripeErrorMapperTests, SubscriptionServiceTests, TrialConversionServiceTests
+- `Repositories/` — CompanyRepositoryTests, StoreSalePriceRepositoryTests
 - `Helpers/TestHelpers.cs` — `MockHttpRequestData`, `MockHttpResponseData`, `CreateHttpRequestDataWithRawBody`, `ReadResponseBody`
 - `Helpers/StripeTestHelpers.cs` — `CreateSubscriptionObjectPayload`, `WrapInEventPayload`, `CreateSignedPayloadAndHeader`
 - `Helpers/CompanyHelperTests.cs`

@@ -9,6 +9,11 @@
     "Stripe__SecretKey": "sk_test_your_stripe_secret_key",
     "Stripe__PublishableKey": "pk_test_your_stripe_publishable_key",
     "Stripe__WebhookSecret": "whsec_your_webhook_signing_secret",
+    "GameDbStoreSales__BaseUrl": "https://gamedb-func-dev.azurewebsites.net/api",
+    "GameDbStoreSales__FunctionKey": "",
+    "GameDbStoreSales__MinSampleSize": "5",
+    "GameDbStoreSales__MinDistinctStores": "3",
+    "GameDbStoreSales__WindowDays": "180",
     "Cors__AllowedOrigins": "http://localhost:5173,http://localhost:3000",
     "CORS": "*"
   },
