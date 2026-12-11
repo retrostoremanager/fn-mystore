@@ -56,4 +56,8 @@ public interface ICompanyRepository
     Task<Company> CreateAsync(Company company);
     Task<Company?> UpdateAsync(int id, Company company);
     Task<bool> DeleteAsync(int id);
+    /// <summary>
+    /// Gets every company id in ascending order (RSM-2 store-sale price job).
+    /// </summary>
+    Task<IReadOnlyList<int>> GetAllIdsAsync();
 }
