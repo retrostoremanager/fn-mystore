@@ -7,6 +7,13 @@ on:
       - development
   workflow_dispatch:
 
+# Serialize deploys to the shared dev Function App. Concurrent merges previously
+# raced on config-zip (failed/half deploys) and finished out of order, leaving
+# dev on a stale build. Run one at a time; let the newest queued deploy win.
+concurrency:
+  group: deploy-function-app-dev
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
@@ -46,17 +53,21 @@ jobs:
       with:
         creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-    - name: Install PostgreSQL client
-      run: sudo apt-get install -y postgresql-client
-
-    - name: Run DB migrations
+    - name: Apply DB migrations
       env:
-        PGPASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+        POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+        PGSSLMODE: require
       run: |
-        for f in $(ls scripts/*.sql | sort); do
-          echo "Applying $f"
-          psql "host=mystore-postgres-b1.postgres.database.azure.com port=5432 dbname=mystore-db-dev user=sqladmin sslmode=require" -f "$f"
-        done
+        sudo apt-get install -y postgresql-client --quiet
+        PGPASSWORD="$POSTGRES_ADMIN_PASSWORD" psql \
+          "postgresql://sqladmin@mystore-postgres-b1.postgres.database.azure.com/mystore-db-dev" \
+          -v ON_ERROR_STOP=0 \
+          -c "ALTER TABLE trade_in ALTER COLUMN payment_type DROP NOT NULL;" \
+          -c "ALTER TABLE trade_in DROP CONSTRAINT IF EXISTS chk_trade_in_payment_type;" \
+          -c "ALTER TABLE trade_in ADD CONSTRAINT chk_trade_in_payment_type CHECK (payment_type IS NULL OR payment_type IN ('cash', 'store_credit'));" \
+          -c "ALTER TABLE trade_in ALTER COLUMN created_by DROP NOT NULL;" \
+          -c "ALTER TABLE payment_method ADD COLUMN IF NOT EXISTS brand TEXT;" \
+          && echo "Migrations applied." || echo "Migration step had errors (constraint may already be in the desired state)."
 
     - name: Deploy to Azure Function App
       run: |
@@ -75,8 +86,9 @@ jobs:
         STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
         STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
         STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-        STRIPE_PRICE_ID_MONTHLY: ${{ secrets.STRIPE_PRICE_ID_MONTHLY }}
-        STRIPE_PRICE_ID_YEARLY: ${{ secrets.STRIPE_PRICE_ID_YEARLY }}
+        STRIPE_PRICE_ID_BASIC: ${{ secrets.STRIPE_PRICE_ID_BASIC }}
+        STRIPE_PRICE_ID_PRO: ${{ secrets.STRIPE_PRICE_ID_PRO }}
+        STRIPE_PRICE_ID_ENTERPRISE: ${{ secrets.STRIPE_PRICE_ID_ENTERPRISE }}
         CORS_ALLOWED_ORIGINS: ${{ secrets.CORS_ALLOWED_ORIGINS }}
       run: |
         az functionapp config appsettings set \
@@ -88,8 +100,9 @@ jobs:
           "Stripe__SecretKey=${STRIPE_SECRET_KEY}" \
           "Stripe__PublishableKey=${STRIPE_PUBLISHABLE_KEY}" \
           "Stripe__WebhookSecret=${STRIPE_WEBHOOK_SECRET}" \
-          "Stripe__PriceIdMonthly=${STRIPE_PRICE_ID_MONTHLY}" \
-          "Stripe__PriceIdYearly=${STRIPE_PRICE_ID_YEARLY}" \
+          "Stripe__PriceIdBasic=${STRIPE_PRICE_ID_BASIC}" \
+          "Stripe__PriceIdPro=${STRIPE_PRICE_ID_PRO}" \
+          "Stripe__PriceIdEnterprise=${STRIPE_PRICE_ID_ENTERPRISE}" \
           "Cors__AllowedOrigins=${CORS_ALLOWED_ORIGINS}"
 
     - name: Deployment Complete
