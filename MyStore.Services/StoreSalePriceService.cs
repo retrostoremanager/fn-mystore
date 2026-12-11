@@ -32,8 +32,9 @@ namespace MyStore.Services;
 /// <item><c>sampleSize</c> is the number of samples; <c>distinctStoreCount</c> is the number of distinct
 /// companies that contributed (a store is a company).</item>
 /// <item>A row qualifies only when <c>sampleSize &gt;= MinSampleSize</c> and
-/// <c>distinctStoreCount &gt;= MinDistinctStores</c> (both at least 1). Rows that do not qualify are never
-/// stored or sent.</item>
+/// <c>distinctStoreCount &gt;= MinDistinctStores</c>. MinSampleSize has a floor of 1 sale; MinDistinctStores
+/// has a hard floor of 3 stores (<see cref="StoreSalePriceOptions.MinDistinctStoresFloor"/>), and a lower
+/// configured value logs a warning each run. Rows that do not qualify are never stored or sent.</item>
 /// </list>
 ///
 /// <para><b>Cross-tenant read.</b> This is the one intended cross-tenant read. <c>sale</c> and
@@ -84,6 +85,14 @@ public class StoreSalePriceService : IStoreSalePriceService
             _logger.LogWarning("GameDB store-sale price settings not configured. Skipping.");
             result.Skipped = true;
             return result;
+        }
+
+        if (_options.MinDistinctStores < StoreSalePriceOptions.MinDistinctStoresFloor)
+        {
+            _logger.LogWarning(
+                "GameDB store-sale MinDistinctStores {Configured} is below the floor of {Floor}; using the floor.",
+                _options.MinDistinctStores,
+                StoreSalePriceOptions.MinDistinctStoresFloor);
         }
 
         var windowDays = _options.EffectiveWindowDays;
