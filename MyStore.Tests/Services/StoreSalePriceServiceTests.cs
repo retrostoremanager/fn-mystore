@@ -336,36 +336,113 @@ public class StoreSalePriceServiceTests
     [Fact]
     public async Task RunAsync_LowerConfiguredMinimums_ChangeTheOutcome()
     {
-        AddSales(101, new[] { 10m, 20m }, companyCount: 1);
+        AddSales(101, new[] { 10m, 20m, 30m, 40m }, companyCount: 3);
 
         var defaultResult = await CreateService().RunAsync();
         defaultResult.QualifyingRows.Should().Be(0);
 
-        _options.MinSampleSize = 2;
-        _options.MinDistinctStores = 1;
+        _options.MinSampleSize = 4;
         var loweredResult = await CreateService().RunAsync();
 
         loweredResult.QualifyingRows.Should().Be(1);
         var row = AllUpserted.Should().ContainSingle().Subject;
-        row.SampleSize.Should().Be(2);
-        row.DistinctStoreCount.Should().Be(1);
+        row.SampleSize.Should().Be(4);
+        row.DistinctStoreCount.Should().Be(3);
     }
 
     [Fact]
-    public async Task RunAsync_ZeroMinimums_BehaveAsOne()
+    public async Task RunAsync_ZeroMinimums_SampleSizeBehavesAsOneAndStoresAsFloor()
     {
         _options.MinSampleSize = 0;
         _options.MinDistinctStores = 0;
         _options.EffectiveMinSampleSize.Should().Be(1);
-        _options.EffectiveMinDistinctStores.Should().Be(1);
+        _options.EffectiveMinDistinctStores.Should().Be(3);
 
         AddSales(101, new[] { 10m }, companyCount: 1);
+        AddSales(102, new[] { 10m, 20m, 30m }, companyCount: 3);
 
         await CreateService().RunAsync();
 
         var row = AllUpserted.Should().ContainSingle().Subject;
-        row.SampleSize.Should().Be(1);
-        row.DistinctStoreCount.Should().Be(1);
+        row.GamedbGameId.Should().Be(102);
+        row.SampleSize.Should().Be(3);
+        row.DistinctStoreCount.Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(1)]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task RunAsync_MinDistinctStoresBelowFloor_BehavesAsThreeAndWarnsOnce(int configured)
+    {
+        _options.MinDistinctStores = configured;
+        _options.EffectiveMinDistinctStores.Should().Be(3);
+
+        AddSales(101, FivePrices, companyCount: 2);
+        AddSales(102, FivePrices, companyCount: 1);
+        AddSales(103, FivePrices, companyCount: 3);
+
+        var result = await CreateService().RunAsync();
+
+        // Only the 3-store row is stored and sent; the 2-store and 1-store rows are not.
+        result.QualifyingRows.Should().Be(1);
+        AllUpserted.Should().ContainSingle().Which.GamedbGameId.Should().Be(103);
+        PostedRows(Posts.Single()).Should().ContainSingle()
+            .Which.GetProperty("gameId").GetInt32().Should().Be(103);
+        _table.Keys.Should().BeEquivalentTo(new[] { (103, "cart_disc_only", 180) });
+
+        var warning = _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject;
+        warning.Message.Should().Be($"GameDB store-sale MinDistinctStores {configured} is below the floor of 3; using the floor.");
+        warning.Values.Should().Contain($"Configured={configured}").And.Contain("Floor=3");
+        AssertNoSecretsLogged();
+    }
+
+    [Fact]
+    public async Task RunAsync_MinDistinctStoresAboveFloor_UsedAsConfigured()
+    {
+        _options.MinDistinctStores = 4;
+        _options.EffectiveMinDistinctStores.Should().Be(4);
+        AddSales(101, FivePrices, companyCount: 3);
+
+        var result = await CreateService().RunAsync();
+
+        result.QualifyingRows.Should().Be(0);
+        _repositoryMock.Verify(r => r.UpsertAggregatesAsync(It.IsAny<IReadOnlyList<StoreSalePriceAggregate>>()), Times.Never);
+        Posts.Should().BeEmpty();
+        _logger.Entries.Should().NotContain(e => e.Message.Contains("floor"));
+    }
+
+    [Fact]
+    public async Task RunAsync_MinDistinctStoresAtFloor_UsedAsConfigured()
+    {
+        _options.MinDistinctStores = 3;
+        _options.EffectiveMinDistinctStores.Should().Be(3);
+        AddSales(101, FivePrices, companyCount: 3);
+
+        var result = await CreateService().RunAsync();
+
+        result.QualifyingRows.Should().Be(1);
+        AllUpserted.Should().ContainSingle().Which.DistinctStoreCount.Should().Be(3);
+        PostedRows(Posts.Single()).Should().ContainSingle();
+        _logger.Entries.Should().NotContain(e => e.Message.Contains("floor"));
+    }
+
+    [Fact]
+    public async Task RunAsync_MinDistinctStoresBelowFloor_WithdrawsPreviouslySentRow()
+    {
+        _options.MinDistinctStores = 1;
+        SeedLocalRow(101, "cart_disc_only");
+        AddSales(101, FivePrices, companyCount: 1);
+
+        var result = await CreateService().RunAsync();
+
+        Posts.Should().BeEmpty();
+        _repositoryMock.Verify(r => r.UpsertAggregatesAsync(It.IsAny<IReadOnlyList<StoreSalePriceAggregate>>()), Times.Never);
+        Deletes.Should().ContainSingle().Which.Uri.ToString().Should().Be($"{BaseUrl}/games/101/pricing/store-sales/cart_disc_only");
+        _localDeletes.Should().ContainSingle().Which.Should().Be((101, "cart_disc_only", 180));
+        _table.Should().BeEmpty();
+        result.Withdrawn.Should().Be(1);
     }
 
     [Theory]

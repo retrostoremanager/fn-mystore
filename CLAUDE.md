@@ -44,7 +44,7 @@ Implementations: matching `*Service.cs` files for each interface above, plus:
 - `StripeOptions.cs` — Stripe config (SecretKey, WebhookSecret, PriceId*)
 - `StripeErrorMapper.cs` — maps Stripe exceptions to user-friendly messages
 - `IStoreSalePriceService.cs` / `StoreSalePriceService.cs` — aggregates store sale prices across companies, stores them in `store_sale_price_aggregate`, sends them to GameDB and withdraws rows that no longer qualify
-- `StoreSalePriceOptions.cs` — GameDB store-sale config (`GameDbStoreSales__BaseUrl`, `__FunctionKey`, `__MinSampleSize`, `__MinDistinctStores`, `__WindowDays`)
+- `StoreSalePriceOptions.cs` — GameDB store-sale config (`GameDbStoreSales__BaseUrl`, `__FunctionKey`, `__MinSampleSize`, `__MinDistinctStores`, `__WindowDays`); `__MinDistinctStores` has a hard floor of 3 (`MinDistinctStoresFloor`)
 
 **Cross-tenant read:** `StoreSalePriceFunctions` / `StoreSalePriceService` is the one intended cross-tenant read. It lists company ids with `ICompanyRepository.GetAllIdsAsync()` (plain connection; `company` is not a tenant table), then reads each company's sales through its own `TenantConnection` in `StoreSalePriceRepository.GetSaleSamplesAsync`. Only anonymous figures (GameDB id, bucket flags, price) leave each read; distinct stores are counted by loop index, and company ids never reach the aggregates, payload or logs. No bypass role, extra connection string or `SECURITY DEFINER` function is used.
 
