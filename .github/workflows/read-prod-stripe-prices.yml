@@ -1,0 +1,54 @@
+name: Read Stripe Price Settings (prod)
+
+# Read-only, manual-only check of which Stripe price IDs mystore-func-prod is
+# configured with. It prints exactly four app settings, picked by exact name in
+# the az CLI query itself, so no other setting (Stripe secret key, webhook
+# secret, connection strings, JWT key, ...) ever reaches the job's output.
+# Price IDs are not secrets. Changes nothing in Azure.
+#
+# Run it before each prod release to confirm the prices match the live Stripe
+# account. A price ID set in Stripe test mode/sandbox won't work with a live key.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  read-prices:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Read Stripe price settings
+      env:
+        APP_NAME: mystore-func-prod
+      run: |
+        set -euo pipefail
+        RG=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" -o tsv)
+        if [ -z "$RG" ]; then echo "Could not find $APP_NAME"; exit 1; fi
+        echo "Function app: $APP_NAME (resource group $RG)"
+
+        # Filter by exact name inside az, so only these four settings are ever returned.
+        QUERY="[?name=='Stripe__PriceIdBasic' || name=='Stripe__PriceIdPro' || name=='Stripe__PriceIdEnterprise' || name=='Stripe__AddOnPriceIdLotScanner'].{name:name,value:value}"
+        FOUND=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" --query "$QUERY" -o json)
+
+        {
+          echo "### Stripe price settings on $APP_NAME"
+          echo ""
+          echo "| Setting | Value |"
+          echo "|---|---|"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        for NAME in Stripe__PriceIdBasic Stripe__PriceIdPro Stripe__PriceIdEnterprise Stripe__AddOnPriceIdLotScanner; do
+          VALUE=$(echo "$FOUND" | jq -r --arg n "$NAME" '[.[] | select(.name == $n) | .value][0] // empty')
+          if [ -z "$VALUE" ]; then VALUE="not set"; fi
+          echo "$NAME = $VALUE"
+          echo "| $NAME | $VALUE |" >> "$GITHUB_STEP_SUMMARY"
+        done
