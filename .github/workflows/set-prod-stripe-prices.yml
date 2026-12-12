@@ -74,7 +74,25 @@ jobs:
 
         KEY=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" \
           --query "[?name=='Stripe__SecretKey'].value | [0]" -o tsv)
-        if [ -n "$KEY" ]; then echo "::add-mask::$KEY"; fi
+        # The setting may be a Key Vault reference; if so, read the secret it points to.
+        if [[ "$KEY" == @Microsoft.KeyVault\(* ]]; then
+          REF="${KEY#@Microsoft.KeyVault(}"; REF="${REF%)}"
+          if [[ "$REF" == SecretUri=* ]]; then
+            KEY=$(az keyvault secret show --id "${REF#SecretUri=}" --query value -o tsv 2>/dev/null || true)
+          else
+            VAULT=$(echo "$REF" | tr ';' '\n' | sed -n 's/^VaultName=//p')
+            SNAME=$(echo "$REF" | tr ';' '\n' | sed -n 's/^SecretName=//p')
+            KEY=$(az keyvault secret show --vault-name "$VAULT" --name "$SNAME" --query value -o tsv 2>/dev/null || true)
+          fi
+          if [ -n "$KEY" ]; then echo "::add-mask::$KEY"; fi
+          if [ -z "$KEY" ]; then
+            echo "Stripe__SecretKey is a Key Vault reference this login can't read, so the prices can't be checked."
+            echo "Stopping before any setting is changed."; exit 1
+          fi
+          echo "Read the Stripe key from Key Vault."
+        elif [ -n "$KEY" ]; then
+          echo "::add-mask::$KEY"
+        fi
 
         case "$KEY" in
           sk_live_*|rk_live_*) echo "Prod Stripe key mode: LIVE" ;;
@@ -91,7 +109,7 @@ jobs:
             echo "$LABEL: $(echo "$RESP" | jq -r '"\(.id) active=\(.active) livemode=\(.livemode) amount=\(.unit_amount) \(.currency) per \(.recurring.interval // "one-time") product=\(.product)"')"
             if [ "$(echo "$RESP" | jq -r '.active')" != "true" ]; then echo "  WARNING: $LABEL price is not active"; fi
           else
-            echo "$LABEL: $ID NOT FOUND in prod's Stripe account ($(echo "$RESP" | jq -r '.error.message // "no details"'))"
+            echo "$LABEL: $ID NOT FOUND in prod's Stripe account ($(echo "$RESP" | jq -r '.error.code // .error.type // "no details"'))"
             FAIL=1
           fi
         done
