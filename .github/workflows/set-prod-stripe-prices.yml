@@ -1,0 +1,128 @@
+name: Set Stripe Price Settings (prod)
+
+# Manual-only. Sets the four Stripe price app settings on mystore-func-prod:
+#   Stripe__PriceIdBasic, Stripe__PriceIdPro, Stripe__PriceIdEnterprise,
+#   Stripe__AddOnPriceIdLotScanner
+# Before writing anything it checks each price ID against Stripe with the key
+# prod already uses (Stripe__SecretKey), and stops if any price isn't found
+# there. The key is read by exact name, masked, and never printed; only whether
+# it is a live or test key is shown. No other app setting is read or printed,
+# and the az set call's output (which would list every setting) is discarded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      price_id_basic:
+        description: 'Basic plan price ID (price_...)'
+        required: true
+      price_id_pro:
+        description: 'Pro plan price ID (price_...)'
+        required: true
+      price_id_enterprise:
+        description: 'Enterprise plan price ID (price_...)'
+        required: true
+      price_id_lot_scanner:
+        description: 'Lot Scanner add-on price ID (price_...)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-app-settings
+  cancel-in-progress: false
+
+jobs:
+  set-prices:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+    - name: Check input format
+      env:
+        BASIC: ${{ inputs.price_id_basic }}
+        PRO: ${{ inputs.price_id_pro }}
+        ENTERPRISE: ${{ inputs.price_id_enterprise }}
+        LOT_SCANNER: ${{ inputs.price_id_lot_scanner }}
+      run: |
+        set -euo pipefail
+        for V in "$BASIC" "$PRO" "$ENTERPRISE" "$LOT_SCANNER"; do
+          if ! [[ "$V" =~ ^price_[A-Za-z0-9]+$ ]]; then
+            echo "Not a price ID: '$V' (expected price_...)"; exit 1
+          fi
+        done
+        echo "All four inputs look like price IDs."
+
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Check prices against prod's Stripe account
+      env:
+        APP_NAME: mystore-func-prod
+        BASIC: ${{ inputs.price_id_basic }}
+        PRO: ${{ inputs.price_id_pro }}
+        ENTERPRISE: ${{ inputs.price_id_enterprise }}
+        LOT_SCANNER: ${{ inputs.price_id_lot_scanner }}
+      run: |
+        set -euo pipefail
+        RG=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" -o tsv)
+        if [ -z "$RG" ]; then echo "Could not find $APP_NAME"; exit 1; fi
+        echo "RG=$RG" >> "$GITHUB_ENV"
+        echo "Function app: $APP_NAME (resource group $RG)"
+
+        KEY=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" \
+          --query "[?name=='Stripe__SecretKey'].value | [0]" -o tsv)
+        if [ -n "$KEY" ]; then echo "::add-mask::$KEY"; fi
+
+        case "$KEY" in
+          sk_live_*|rk_live_*) echo "Prod Stripe key mode: LIVE" ;;
+          sk_test_*|rk_test_*) echo "Prod Stripe key mode: TEST" ;;
+          "") echo "Prod Stripe key: NOT SET (prices can't be checked; they will still be set)"; exit 0 ;;
+          *) echo "Prod Stripe key mode: unrecognised format" ;;
+        esac
+
+        FAIL=0
+        for PAIR in "Basic:$BASIC" "Pro:$PRO" "Enterprise:$ENTERPRISE" "Lot Scanner:$LOT_SCANNER"; do
+          LABEL="${PAIR%%:*}"; ID="${PAIR#*:}"
+          RESP=$(curl -s -u "$KEY:" "https://api.stripe.com/v1/prices/$ID")
+          if echo "$RESP" | jq -e '.id' >/dev/null 2>&1; then
+            echo "$LABEL: $(echo "$RESP" | jq -r '"\(.id) active=\(.active) livemode=\(.livemode) amount=\(.unit_amount) \(.currency) per \(.recurring.interval // "one-time") product=\(.product)"')"
+            if [ "$(echo "$RESP" | jq -r '.active')" != "true" ]; then echo "  WARNING: $LABEL price is not active"; fi
+          else
+            echo "$LABEL: $ID NOT FOUND in prod's Stripe account ($(echo "$RESP" | jq -r '.error.message // "no details"'))"
+            FAIL=1
+          fi
+        done
+        if [ "$FAIL" = "1" ]; then echo "Stopping before any setting is changed."; exit 1; fi
+
+    - name: Set price settings
+      env:
+        APP_NAME: mystore-func-prod
+        BASIC: ${{ inputs.price_id_basic }}
+        PRO: ${{ inputs.price_id_pro }}
+        ENTERPRISE: ${{ inputs.price_id_enterprise }}
+        LOT_SCANNER: ${{ inputs.price_id_lot_scanner }}
+      run: |
+        set -euo pipefail
+        # -o none: the set command otherwise prints every app setting, secrets included.
+        az functionapp config appsettings set --name "$APP_NAME" --resource-group "$RG" -o none \
+          --settings \
+          "Stripe__PriceIdBasic=$BASIC" \
+          "Stripe__PriceIdPro=$PRO" \
+          "Stripe__PriceIdEnterprise=$ENTERPRISE" \
+          "Stripe__AddOnPriceIdLotScanner=$LOT_SCANNER"
+        echo "Settings written."
+
+    - name: Read settings back
+      env:
+        APP_NAME: mystore-func-prod
+      run: |
+        set -euo pipefail
+        QUERY="[?name=='Stripe__PriceIdBasic' || name=='Stripe__PriceIdPro' || name=='Stripe__PriceIdEnterprise' || name=='Stripe__AddOnPriceIdLotScanner'].{name:name,value:value}"
+        FOUND=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" --query "$QUERY" -o json)
+        for NAME in Stripe__PriceIdBasic Stripe__PriceIdPro Stripe__PriceIdEnterprise Stripe__AddOnPriceIdLotScanner; do
+          VALUE=$(echo "$FOUND" | jq -r --arg n "$NAME" '[.[] | select(.name == $n) | .value][0] // empty')
+          echo "$NAME = ${VALUE:-not set}"
+        done
