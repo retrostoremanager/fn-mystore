@@ -24,6 +24,10 @@ on:
       price_id_lot_scanner:
         description: 'Lot Scanner add-on price ID (price_...)'
         required: true
+      skip_price_check:
+        description: 'Skip checking the prices against Stripe (use when the deploy login cannot read the Key Vault key)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +62,18 @@ jobs:
       with:
         creds: ${{ secrets.AZURE_CREDENTIALS }}
 
+    - name: Find the function app
+      env:
+        APP_NAME: mystore-func-prod
+      run: |
+        set -euo pipefail
+        RG=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" -o tsv)
+        if [ -z "$RG" ]; then echo "Could not find $APP_NAME"; exit 1; fi
+        echo "RG=$RG" >> "$GITHUB_ENV"
+        echo "Function app: $APP_NAME (resource group $RG)"
+
     - name: Check prices against prod's Stripe account
+      if: ${{ !inputs.skip_price_check }}
       env:
         APP_NAME: mystore-func-prod
         BASIC: ${{ inputs.price_id_basic }}
@@ -67,11 +82,6 @@ jobs:
         LOT_SCANNER: ${{ inputs.price_id_lot_scanner }}
       run: |
         set -euo pipefail
-        RG=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" -o tsv)
-        if [ -z "$RG" ]; then echo "Could not find $APP_NAME"; exit 1; fi
-        echo "RG=$RG" >> "$GITHUB_ENV"
-        echo "Function app: $APP_NAME (resource group $RG)"
-
         KEY=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" \
           --query "[?name=='Stripe__SecretKey'].value | [0]" -o tsv)
         # The setting may be a Key Vault reference; if so, read the secret it points to.
