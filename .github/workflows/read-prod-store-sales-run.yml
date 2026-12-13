@@ -1,0 +1,94 @@
+name: Read Store-Sales Job Runs (prod)
+
+# Read-only, manual-only check of the daily StoreSalePriceAggregation timer job
+# (RSM-2) on mystore-func-prod. Reads Application Insights telemetry for the job
+# and reports which GameDbStoreSales settings are present (names and the three
+# numeric thresholds only; the base URL and function key are never printed).
+# Changes nothing in Azure.
+#
+# The job's own log lines never carry a company id (see StoreSalePriceService),
+# and exceptions are reported by type only, so no tenant detail reaches this output.
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'How many hours back to look'
+        required: false
+        default: '48'
+
+permissions:
+  contents: read
+
+jobs:
+  read-runs:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Read store-sales job telemetry
+      env:
+        APP_NAME: mystore-func-prod
+        HOURS: ${{ inputs.hours || '48' }}
+      run: |
+        set -euo pipefail
+        case "$HOURS" in ''|*[!0-9]*) echo "hours must be a whole number"; exit 1;; esac
+        az config set extension.use_dynamic_install=yes_without_prompt -o none 2>/dev/null || true
+
+        RG=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" -o tsv)
+        if [ -z "$RG" ]; then echo "Could not find $APP_NAME"; exit 1; fi
+        echo "Function app: $APP_NAME (resource group $RG)"
+
+        echo "== Functions registered on $APP_NAME"
+        az functionapp function list --name "$APP_NAME" --resource-group "$RG" --query "[].name" -o tsv || echo "(could not list functions)"
+
+        echo "== GameDbStoreSales settings (presence only; thresholds shown)"
+        QUERY="[?starts_with(name, 'GameDbStoreSales__') || name=='WEBSITE_TIME_ZONE' || name=='APPLICATIONINSIGHTS_CONNECTION_STRING' || name=='APPINSIGHTS_INSTRUMENTATIONKEY'].{name:name,value:value}"
+        SETTINGS=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" --query "$QUERY" -o json)
+        for NAME in GameDbStoreSales__BaseUrl GameDbStoreSales__FunctionKey GameDbStoreSales__MinSampleSize GameDbStoreSales__MinDistinctStores GameDbStoreSales__WindowDays WEBSITE_TIME_ZONE; do
+          VALUE=$(echo "$SETTINGS" | jq -r --arg n "$NAME" '[.[] | select(.name == $n) | .value][0] // empty')
+          case "$NAME" in
+            GameDbStoreSales__MinSampleSize|GameDbStoreSales__MinDistinctStores|GameDbStoreSales__WindowDays|WEBSITE_TIME_ZONE)
+              SHOW="${VALUE:-not set}" ;;
+            *)
+              if [ -z "$VALUE" ]; then SHOW="not set"; elif [[ "$VALUE" == @Microsoft.KeyVault* ]]; then SHOW="set (Key Vault reference)"; else SHOW="set"; fi ;;
+          esac
+          echo "$NAME = $SHOW"
+        done
+
+        # Find the Application Insights component this app reports to, by instrumentation key.
+        CONN=$(echo "$SETTINGS" | jq -r '[.[] | select(.name == "APPLICATIONINSIGHTS_CONNECTION_STRING") | .value][0] // empty')
+        IKEY=$(echo "$CONN" | tr ';' '\n' | sed -n 's/^InstrumentationKey=//p')
+        if [ -z "$IKEY" ]; then
+          IKEY=$(echo "$SETTINGS" | jq -r '[.[] | select(.name == "APPINSIGHTS_INSTRUMENTATIONKEY") | .value][0] // empty')
+        fi
+        if [ -z "$IKEY" ]; then echo "No Application Insights key on $APP_NAME"; exit 1; fi
+        COMPONENTS=$(az resource list --resource-type Microsoft.Insights/components --query "[].id" -o tsv)
+        AI_ID=""
+        for ID in $COMPONENTS; do
+          K=$(az resource show --ids "$ID" --query "properties.InstrumentationKey" -o tsv 2>/dev/null || true)
+          if [ "$K" = "$IKEY" ]; then AI_ID="$ID"; break; fi
+        done
+        if [ -z "$AI_ID" ]; then echo "Could not find the Application Insights component for $APP_NAME"; exit 1; fi
+        echo "== Application Insights component: $(basename "$AI_ID")"
+
+        run_query () {
+          local title="$1" kql="$2"
+          echo ""
+          echo "== $title"
+          az monitor app-insights query --ids "$AI_ID" --analytics-query "$kql" -o json \
+            | jq -r '.tables[0] as $t | ($t.columns | map(.name) | join(" | ")), ($t.rows[] | map(tostring) | join(" | "))'
+        }
+
+        run_query "Invocations (requests)" "requests | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' or name has 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, success, resultCode, duration | order by timestamp asc"
+
+        run_query "Job and host log lines" "traces | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' or message contains 'StoreSalePriceAggregation' or message contains 'store-sale' | project timestamp, cloud_RoleName, severityLevel, message | order by timestamp asc | take 100"
+
+        run_query "Exceptions (type only)" "exceptions | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, type, problemId | order by timestamp asc | take 50"
+
+        run_query "Other timer jobs, for comparison (requests)" "requests | where timestamp > ago(${HOURS}h) | where operation_Name startswith 'Trial' | summarize runs=count(), failed=countif(success == false) by operation_Name, cloud_RoleName"
