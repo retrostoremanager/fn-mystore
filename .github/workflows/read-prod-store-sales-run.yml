@@ -36,7 +36,7 @@ jobs:
         APP_NAME: mystore-func-prod
         HOURS: ${{ inputs.hours || '48' }}
       run: |
-        set -euo pipefail
+        set -uo pipefail
         case "$HOURS" in ''|*[!0-9]*) echo "hours must be a whole number"; exit 1;; esac
         az config set extension.use_dynamic_install=yes_without_prompt -o none 2>/dev/null || true
 
@@ -61,21 +61,33 @@ jobs:
           echo "$NAME = $SHOW"
         done
 
-        # Find the Application Insights component this app reports to, by instrumentation key.
+        # Report how the app is wired for telemetry (status only, never the value).
         CONN=$(echo "$SETTINGS" | jq -r '[.[] | select(.name == "APPLICATIONINSIGHTS_CONNECTION_STRING") | .value][0] // empty')
+        IKEY_SETTING=$(echo "$SETTINGS" | jq -r '[.[] | select(.name == "APPINSIGHTS_INSTRUMENTATIONKEY") | .value][0] // empty')
+        for PAIR in "APPLICATIONINSIGHTS_CONNECTION_STRING:$CONN" "APPINSIGHTS_INSTRUMENTATIONKEY:$IKEY_SETTING"; do
+          N="${PAIR%%:*}"; V="${PAIR#*:}"
+          if [ -z "$V" ]; then S="not set"; elif [[ "$V" == @Microsoft.KeyVault* ]]; then S="set (Key Vault reference)"; else S="set"; fi
+          echo "$N = $S"
+        done
         IKEY=$(echo "$CONN" | tr ';' '\n' | sed -n 's/^InstrumentationKey=//p')
-        if [ -z "$IKEY" ]; then
-          IKEY=$(echo "$SETTINGS" | jq -r '[.[] | select(.name == "APPINSIGHTS_INSTRUMENTATIONKEY") | .value][0] // empty')
-        fi
-        if [ -z "$IKEY" ]; then echo "No Application Insights key on $APP_NAME"; exit 1; fi
+        if [ -z "$IKEY" ] && [[ "$IKEY_SETTING" != @Microsoft.KeyVault* ]]; then IKEY="$IKEY_SETTING"; fi
+
+        echo "== Diagnostic settings on $APP_NAME (Log Analytics destinations)"
+        APP_ID=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].id" -o tsv)
+        WORKSPACES=$(az monitor diagnostic-settings list --resource "$APP_ID" --query "[].workspaceId" -o tsv 2>/dev/null || true)
+        if [ -z "$WORKSPACES" ]; then echo "(none)"; else for W in $WORKSPACES; do echo "workspace: $(basename "$W")"; done; fi
+
+        # Candidate Application Insights components: the one matching the key if any, else every
+        # component the login can see; each is queried filtered to this app's role name.
         COMPONENTS=$(az resource list --resource-type Microsoft.Insights/components --query "[].id" -o tsv)
-        AI_ID=""
+        echo "== Application Insights components visible: $(echo "$COMPONENTS" | grep -c . || true)"
+        AI_IDS=""
         for ID in $COMPONENTS; do
           K=$(az resource show --ids "$ID" --query "properties.InstrumentationKey" -o tsv 2>/dev/null || true)
-          if [ "$K" = "$IKEY" ]; then AI_ID="$ID"; break; fi
+          echo "component: $(basename "$ID")$( [ -n "$IKEY" ] && [ "$K" = "$IKEY" ] && echo ' (this app reports here)' )"
+          if [ -n "$IKEY" ] && [ "$K" = "$IKEY" ]; then AI_IDS="$ID"; break; fi
+          AI_IDS="$AI_IDS $ID"
         done
-        if [ -z "$AI_ID" ]; then echo "Could not find the Application Insights component for $APP_NAME"; exit 1; fi
-        echo "== Application Insights component: $(basename "$AI_ID")"
 
         run_query () {
           local title="$1" kql="$2"
@@ -85,10 +97,21 @@ jobs:
             | jq -r '.tables[0] as $t | ($t.columns | map(.name) | join(" | ")), ($t.rows[] | map(tostring) | join(" | "))'
         }
 
-        run_query "Invocations (requests)" "requests | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' or name has 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, success, resultCode, duration | order by timestamp asc"
+        for AI_ID in $AI_IDS; do
+          echo ""
+          echo "######## $(basename "$AI_ID")"
+          run_query "Invocations (requests)" "requests | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | where operation_Name == 'StoreSalePriceAggregation' or name has 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, success, resultCode, duration | order by timestamp asc"
 
-        run_query "Job and host log lines" "traces | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' or message contains 'StoreSalePriceAggregation' or message contains 'store-sale' | project timestamp, cloud_RoleName, severityLevel, message | order by timestamp asc | take 100"
+          run_query "Job and host log lines" "traces | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | where operation_Name == 'StoreSalePriceAggregation' or message contains 'StoreSalePriceAggregation' or message contains 'store-sale' | project timestamp, cloud_RoleName, severityLevel, message | order by timestamp asc | take 100"
 
-        run_query "Exceptions (type only)" "exceptions | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, type, problemId | order by timestamp asc | take 50"
+          run_query "Exceptions (type only)" "exceptions | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | where operation_Name == 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, type, problemId | order by timestamp asc | take 50"
 
-        run_query "Other timer jobs, for comparison (requests)" "requests | where timestamp > ago(${HOURS}h) | where operation_Name startswith 'Trial' | summarize runs=count(), failed=countif(success == false) by operation_Name, cloud_RoleName"
+          run_query "All invocations of this app, for comparison" "requests | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | summarize runs=count(), failed=countif(success == false), last=max(timestamp) by operation_Name | top 15 by runs"
+        done
+
+        for W in $WORKSPACES; do
+          WSID=$(az resource show --ids "$W" --query "properties.customerId" -o tsv)
+          echo ""
+          echo "######## Log Analytics $(basename "$W"): FunctionAppLogs"
+          az monitor log-analytics query -w "$WSID" --analytics-query "FunctionAppLogs | where TimeGenerated > ago(${HOURS}h) | where FunctionName == 'StoreSalePriceAggregation' | project TimeGenerated, Level, Message | order by TimeGenerated asc | take 100" -o table || echo "(query failed)"
+        done
