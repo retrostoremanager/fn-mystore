@@ -94,7 +94,8 @@ jobs:
           echo ""
           echo "== $title"
           az monitor app-insights query --ids "$AI_ID" --analytics-query "$kql" -o json \
-            | jq -r '.tables[0] as $t | ($t.columns | map(.name) | join(" | ")), ($t.rows[] | map(tostring) | join(" | "))'
+            | jq -r '.tables[0] as $t | ($t.columns | map(.name) | join(" | ")), ($t.rows[] | map(tostring) | join(" | "))' \
+            || echo "(query failed)"
         }
 
         for AI_ID in $AI_IDS; do
@@ -106,7 +107,7 @@ jobs:
 
           run_query "Exceptions (type only)" "exceptions | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | where operation_Name == 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, type, problemId | order by timestamp asc | take 50"
 
-          run_query "All invocations of this app, for comparison" "requests | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | summarize runs=count(), failed=countif(success == false), last=max(timestamp) by operation_Name | top 15 by runs"
+          run_query "All invocations of this app, for comparison" "requests | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | summarize runs=count(), failed=countif(success == false), lastRun=max(timestamp) by operation_Name | top 15 by runs"
         done
 
         for W in $WORKSPACES; do

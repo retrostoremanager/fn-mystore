@@ -1,0 +1,64 @@
+name: Connect App Insights (prod)
+
+# Manual-only. Points mystore-func-prod at its existing Application Insights
+# component (mystore-func-prod-ai) by setting APPLICATIONINSIGHTS_CONNECTION_STRING.
+# The app lost this setting when it was recreated on Flex Consumption (Nov 24, 2026),
+# so prod has sent no logs or invocation telemetry since.
+#
+# Changes exactly one app setting, and only if it is not already set: if the
+# app already has a connection string, the job stops without changing anything.
+# Changing an app setting restarts the app briefly. The connection string is
+# masked and never printed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Set APPLICATIONINSIGHTS_CONNECTION_STRING
+      env:
+        APP_NAME: mystore-func-prod
+        AI_NAME: mystore-func-prod-ai
+      run: |
+        set -euo pipefail
+        RG=$(az resource list --name "$APP_NAME" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" -o tsv)
+        if [ -z "$RG" ]; then echo "Could not find $APP_NAME"; exit 1; fi
+        AI_ID=$(az resource list --name "$AI_NAME" --resource-type Microsoft.Insights/components --query "[0].id" -o tsv)
+        if [ -z "$AI_ID" ]; then echo "Could not find $AI_NAME"; exit 1; fi
+        echo "Function app: $APP_NAME ($RG)"
+        echo "App Insights: $AI_NAME ($(echo "$AI_ID" | cut -d/ -f5))"
+
+        CURRENT=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" \
+          --query "[?name=='APPLICATIONINSIGHTS_CONNECTION_STRING'].value | [0]" -o tsv)
+        if [ -n "$CURRENT" ]; then
+          echo "::add-mask::$CURRENT"
+          echo "APPLICATIONINSIGHTS_CONNECTION_STRING is already set; changing nothing."
+          exit 1
+        fi
+
+        CS=$(az resource show --ids "$AI_ID" --query "properties.ConnectionString" -o tsv)
+        if [ -z "$CS" ]; then echo "Could not read the connection string of $AI_NAME"; exit 1; fi
+        echo "::add-mask::$CS"
+
+        az functionapp config appsettings set --name "$APP_NAME" --resource-group "$RG" \
+          --settings "APPLICATIONINSIGHTS_CONNECTION_STRING=$CS" -o none
+
+        READBACK=$(az functionapp config appsettings list --name "$APP_NAME" --resource-group "$RG" \
+          --query "[?name=='APPLICATIONINSIGHTS_CONNECTION_STRING'].value | [0]" -o tsv)
+        if [ "$READBACK" = "$CS" ]; then
+          echo "APPLICATIONINSIGHTS_CONNECTION_STRING set on $APP_NAME and read back matching $AI_NAME."
+        else
+          echo "Read-back did not match."; exit 1
+        fi
