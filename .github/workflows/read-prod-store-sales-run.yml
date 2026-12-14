@@ -101,6 +101,10 @@ jobs:
         for AI_ID in $AI_IDS; do
           echo ""
           echo "######## $(basename "$AI_ID")"
+          run_query "Everything this component received, by app name (shows whether telemetry arrives at all)" "union requests, traces, exceptions, dependencies | where timestamp > ago(${HOURS}h) | summarize items=count(), first=min(timestamp), lastSeen=max(timestamp) by itemType, cloud_RoleName"
+
+          run_query "Store-sales job, any app name" "union requests, traces | where timestamp > ago(${HOURS}h) | where operation_Name == 'StoreSalePriceAggregation' or message contains 'StoreSalePriceAggregation' | project timestamp, itemType, cloud_RoleName, success, severityLevel, message | order by timestamp asc | take 50"
+
           run_query "Invocations (requests)" "requests | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | where operation_Name == 'StoreSalePriceAggregation' or name has 'StoreSalePriceAggregation' | project timestamp, cloud_RoleName, success, resultCode, duration | order by timestamp asc"
 
           run_query "Job and host log lines" "traces | where timestamp > ago(${HOURS}h) | where cloud_RoleName =~ '$APP_NAME' | where operation_Name == 'StoreSalePriceAggregation' or message contains 'StoreSalePriceAggregation' or message contains 'store-sale' | project timestamp, cloud_RoleName, severityLevel, message | order by timestamp asc | take 100"
